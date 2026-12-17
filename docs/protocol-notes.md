@@ -610,3 +610,36 @@ the same panel in chat tabs, Tabs.svelte:2453; Task.svelte:344 is the
 silent re-sync correction, relative time normalizes ns→ms. Edit sends the
 etag in the FORM body; delete/reactions send it as a QUERY param — the
 server mixes them deliberately (:326-327 vs :365-366).
+
+## Notifications inbox (2026-12-17, gap-analysis Phase 6 B9)
+
+Wire proof verified against the open-webui clone (v0.14.0 line) at
+/home/deck/open-webui; every Beacon delta below cites these lines.
+
+| Item | Evidence | file:line |
+| --- | --- | --- |
+| Mount + gate | notifications router mounted at `/api/v1/notifications`; gate `notifications.enable` (default **TRUE**) surfaces as `features.enable_notifications` in `/api/config`; every route 404s while the gate is off | main.py:817, :2424, :2543; config.py:2197; routers/notifications.py:35-37 |
+| List | `GET /inbox?cursor=&limit=` → `{items, next_cursor}`; `limit` 1..50 (default 20); cursor is opaque `"<created_at>:<id>"` from the previous page; an unparseable cursor 422s | routers/notifications.py:52-67, :70-79 |
+| Count | `GET /inbox/count` → `{count}` — UNSEEN rows only (`seen_at IS NULL`) | routers/notifications.py:81-90 |
+| Open | `POST /inbox/open` (no form) → the page PLUS `count`/`acknowledged_count`/`acknowledged_at` and an `is_new` flag on freshly-acknowledged rows. One UPDATE stamps `seen_at=now` on every currently-unseen visible row — NO timestamp watermark, so a late commit with an older `created_at` stays unseen | routers/notifications.py:93-122, :101-103, :117-118 |
+| Read | `PATCH /inbox/{id}` → the hydrated row; coalesces `seen_at` AND `read_at` (already-read rows keep their stamps); 404 when the row is not visible to the caller | routers/notifications.py:124-146, :131-136 |
+| Row shape | every Notification column (`id/user_id/event_type/event_key/actor_type/actor_id/resource_type/resource_id/object_type/object_id/data/seen_at/read_at/created_at/updated_at`) + `actor{id,name}|null` + `title` + `preview` (≤300-char content preview for comment/message/chat_message rows) + `is_new` (open answer only) | models/notifications.py:15-27; utils/inbox.py:342-346, :358-368; routers/notifications.py:117-118 |
+| TIMESTAMP NOTE | `hydrate()` STRINGIFIES every epoch field — `created_at`/`updated_at`/`seen_at`/`read_at` are STRINGS of NANoseconds (`time.time_ns()`) so JS cursors stay exact. The DTO keeps them raw `String?`; the UI parses | utils/inbox.py:364-368 |
+| Event types | exactly 10: comment.created/replied/mentioned, channel.mentioned/replied, chat.mentioned, calendar.alert_triggered, automation.run_failed, task.assigned, system.announcement. Per-type `data` payloads: `{model_name, message_id}` (chat mention), `{message}` (announcement — preview is EMPTY for it), `{number}` (task), `{start_at}` (calendar), etc. | models/notifications.py:53-81 |
+| Live | socket `events` frame `notifications:changed` — Beacon does not fold it yet; the surface re-syncs the count on resume | models/notifications.py:84-91 |
+| Targets (NOT implemented) | `/targets` CRUD + `/targets/{id}/test` are gated by `ui.enable_user_webhooks` + the `features.webhooks` permission — NOT by `notifications.enable`; webhook management is out of the inbox scope | routers/notifications.py:157-226 |
+
+Beacon deltas: `core/api/NotificationsApis.kt` (all four inbox routes; BARE
+bodies, no `{data}` wrapper; timestamps kept raw strings).
+`feature/surfaces/NotificationsScreen.kt` — `NotificationsViewModel` +
+surface gated by `features.enable_notifications` (default TRUE) with a
+sidebar/rail row + per-row visibility toggle. Web-parity flow (InboxPanel/
+InboxHost.svelte): the FIRST resume POSTs `/open` (acknowledges every unseen
+row and hands back the fresh page with `is_new` flags — InboxPanel.svelte:
+65-82); later resumes re-sync the count only. Tap = `PATCH /{id}` (the read
+mark) then navigate for CHAT resources only — channels need a NAME the
+payload doesn't carry and non-chat comments have no surface, both stay put
+after the read mark (InboxHost.svelte:38-64). Rules are pure and tested:
+the 10-label map with actor/model fallbacks, announcement bodies read
+`data.message` (preview is empty for them), the unread dot tracks `is_new`
+(the /open flag, not `read_at`), and relative time parses stringified ns.

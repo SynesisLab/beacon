@@ -190,6 +190,7 @@ private fun BeaconNavHost(
                 automationsGate = gateUi.automationsGate,
                 calendarGate = gateUi.calendarGate,
                 teamsGate = gateUi.teamsGate,
+                notificationsGate = gateUi.notificationsGate,
                 userName = snapshot.userName,
                 userEmail = snapshot.signedInEmail,
                 userRole = snapshot.userRole,
@@ -209,6 +210,7 @@ private fun BeaconNavHost(
                     "surface/teams" -> "teams"
                     "surface/skills" -> "skills"
                     "surface/activity" -> "activity"
+                    "surface/notifications" -> "notifications"
                     else -> "chats"
                 },
             )
@@ -878,6 +880,36 @@ private fun SurfaceRoute(
                     onBack = onBack,
                     onSetKind = activityVm::setKind,
                 ),
+            )
+        }
+        "notifications" -> {
+            // B9 notifications inbox: gated by features.enable_notifications
+            // (main.py:2543; server default TRUE config.py:2197). Own VM;
+            // the FIRST resume POSTs /open (web parity: the panel's first
+            // load acknowledges every unseen row and returns the fresh page,
+            // InboxPanel.svelte:65-82); later resumes re-sync the count only.
+            val notificationsVm: dev.beacon.feature.surfaces.NotificationsViewModel = hiltViewModel()
+            val notificationsUi = notificationsVm.state.collectAsStateWithLifecycle().value
+            var notificationsLoaded by remember { mutableStateOf(false) }
+            androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+                if (notificationsLoaded) {
+                    notificationsVm.refresh()
+                } else {
+                    notificationsLoaded = true
+                    notificationsVm.load()
+                }
+                onPauseOrDispose { }
+            }
+            dev.beacon.feature.surfaces.NotificationsScreen(
+                ui = notificationsUi,
+                actions = dev.beacon.feature.surfaces.NotificationsActions(
+                    onBack = onBack,
+                    onOpenRoute = { route -> nav.navigate(route) { launchSingleTop = true } },
+                ),
+                onSelect = { row ->
+                    notificationsVm.select(row) { route -> nav.navigate(route) { launchSingleTop = true } }
+                },
+                onLoadMore = notificationsVm::loadMore,
             )
         }
         "memories" -> dev.beacon.feature.surfaces.MemoriesScreen(

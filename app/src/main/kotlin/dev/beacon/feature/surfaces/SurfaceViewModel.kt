@@ -70,6 +70,10 @@ data class LoaderState(
     val calendarGate: Boolean = false,
     /** teams.enable (main.py:2531) — gates the Teams row + route. */
     val teamsGate: Boolean = false,
+    /** notifications.enable (main.py:2543; server default TRUE config.py:
+     *  2197) — gates the Notifications row + route. Every inbox route 404s
+     *  while the gate is off (routers/notifications.py:35-37). */
+    val notificationsGate: Boolean = false,
     /** Per-user workspace permission `skills` — NOT a config flag: the session
      *  payload carries it (auths.py:256); gates the Workspace Skills section
      *  exactly like the web (Workspace.svelte:56). */
@@ -125,6 +129,7 @@ class WorkspaceApisLoader @Inject constructor(
                         automationsGate = features?.enable_automations == true,
                         calendarGate = features?.enable_calendar == true,
                         teamsGate = features?.enable_teams == true,
+                        notificationsGate = features?.enable_notifications == true,
                     )
                 } catch (_: Exception) {
                 }

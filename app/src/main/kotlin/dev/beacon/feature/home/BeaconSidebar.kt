@@ -63,6 +63,9 @@ data class SidebarState(
     val calendarGate: Boolean = false,
     /** teams.enable gate for the Teams nav row (hidden when false). */
     val teamsGate: Boolean = false,
+    /** notifications.enable gate for the Notifications nav row (hidden when
+     *  false — main.py:2543; server default TRUE, config.py:2197). */
+    val notificationsGate: Boolean = false,
     val userName: String? = null,
     val userEmail: String? = null,
     val userRole: String? = null,
@@ -172,6 +175,12 @@ fun BeaconSidebar(
         }
         if (state.teamsGate && "teams" !in state.hiddenRows) {
             SidebarRow("teams", "⊞", "Teams", state.activeRow == "teams", actions.goto)
+        }
+        // B9 notifications inbox: gated by features.enable_notifications
+        // (main.py:2543; server default TRUE) — hidden when the server
+        // doesn't expose it, like every other capability flag.
+        if (state.notificationsGate && "notifications" !in state.hiddenRows) {
+            SidebarRow("notifications", "⚑", "Notifications", state.activeRow == "notifications", actions.goto)
         }
         // B2 activity feed: NO config gate — the router is always mounted
         // (main.py:807); only the user's visibility toggle hides it.

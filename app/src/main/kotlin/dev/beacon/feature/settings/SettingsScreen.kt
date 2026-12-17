@@ -186,6 +186,7 @@ fun SettingsScreen(
                 "memories" to "Memories",
                 "channels" to "Channels",
                 "tasks" to "Tasks",
+                "automations" to "Automations",
                 // "settings" is not toggleable — the nav row never hides
                 // (Settings opens from the identity bar above the list).
             ).forEach { (key, label) ->

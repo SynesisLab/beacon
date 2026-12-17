@@ -57,6 +57,8 @@ data class SidebarState(
     val channelsGate: Boolean = false,
     /** tasks.enable gate for the Tasks nav row (hidden when false). */
     val tasksGate: Boolean = false,
+    /** automations.enable gate for the Automations nav row (hidden when false). */
+    val automationsGate: Boolean = false,
     val userName: String? = null,
     val userEmail: String? = null,
     val userRole: String? = null,
@@ -157,6 +159,9 @@ fun BeaconSidebar(
         }
         if (state.tasksGate && "tasks" !in state.hiddenRows) {
             SidebarRow("tasks", "☑", "Tasks", state.activeRow == "tasks", actions.goto)
+        }
+        if (state.automationsGate && "automations" !in state.hiddenRows) {
+            SidebarRow("automations", "⟳", "Automations", state.activeRow == "automations", actions.goto)
         }
         // Settings has NO nav row — it opens from the bottom identity bar.
         // ── CHATS (mirrors the home list) ─────────────────────────────────

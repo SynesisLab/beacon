@@ -187,6 +187,7 @@ private fun BeaconNavHost(
                 memoriesGate = gateUi.memoriesGate,
                 channelsGate = gateUi.channelsGate,
                 tasksGate = gateUi.tasksGate,
+                automationsGate = gateUi.automationsGate,
                 userName = snapshot.userName,
                 userEmail = snapshot.signedInEmail,
                 userRole = snapshot.userRole,
@@ -201,6 +202,7 @@ private fun BeaconNavHost(
                     "surface/memories" -> "memories"
                     "surface/channels" -> "channels"
                     "surface/tasks" -> "tasks"
+                    "surface/automations" -> "automations"
                     else -> "chats"
                 },
             )
@@ -771,6 +773,31 @@ private fun SurfaceRoute(
                     onAddTag = tasksVm::addTag,
                     onRemoveTag = tasksVm::removeTag,
                     onLoadMore = tasksVm::loadMore,
+                ),
+            )
+        }
+        "automations" -> {
+            // B4 automations surface (automations.enable gate — main.py:2539).
+            // Own VM: the list is paged (30/page server-side, no has_more on
+            // the wire) and the drawer loader has no automations slot.
+            val autoVm: dev.beacon.feature.surfaces.AutomationsViewModel = hiltViewModel()
+            val autoUi = autoVm.state.collectAsStateWithLifecycle().value
+            androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+                autoVm.refresh()
+                onPauseOrDispose { }
+            }
+            dev.beacon.feature.surfaces.AutomationsScreen(
+                ui = autoUi,
+                actions = dev.beacon.feature.surfaces.AutomationsActions(
+                    onBack = onBack,
+                    onCreate = autoVm::create,
+                    onSave = autoVm::save,
+                    onToggle = autoVm::toggle,
+                    onRun = autoVm::run,
+                    onDelete = autoVm::delete,
+                    onOpen = autoVm::open,
+                    onClose = autoVm::close,
+                    onLoadMore = autoVm::loadMore,
                 ),
             )
         }

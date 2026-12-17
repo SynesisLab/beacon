@@ -424,3 +424,36 @@ fallback and labels statuses folder-name → glyph vocabulary → humanized id, 
 custom workflows render without crashes). Sidebar/rail rows + the Settings
 toggle are gated by `features.enable_tasks` (hidden when false); the route is
 `surface/tasks` and refreshes on resume like the other drawer surfaces.
+
+## Automations surface (2026-12-17, gap-analysis Phase 4 B4)
+
+Wire proof verified against the open-webui clone (v0.14.0 line) at
+/home/deck/open-webui; every Beacon delta below cites these lines.
+
+| Item | Evidence | file:line |
+| --- | --- | --- |
+| Mount + gate | automations router mounted at `/api/v1/automations`; EVERY route behind `check_automations_permission` → 403 `UNAUTHORIZED` unless `automations.enable` (config default TRUE); non-admin users additionally need the `features.automations` permission (default False) | main.py:836; routers/automations.py:62-75; config.py:2165, :2015 |
+| Client flags | `features.enable_automations` AND `features.enable_automation_webhooks` — SINGULAR "automation" (not "automations") | main.py:2539-2540; auth-only block main.py:2512-2514 |
+| List | `GET /api/v1/automations/list?page=N` → a BARE `{items, total}` dict — NO `has_more`; page ≥1 with fixed `PAGE_ITEM_COUNT=30`; params query/status/folder_id/view; default sort created_at desc; unknown status filter silently unfiltered | routers/automations.py:54, :254-258, :312; models/automations.py:333-336 |
+| TIMESTAMP TRAP | created_at/updated_at/last_run_at/next_run_at/expires_at are epoch NANOSECONDS (`int(time.time_ns())`) — NOT the chats/tasks SECONDS; the API layer keeps them raw and `epochToMillis` normalizes by magnitude | models/automations.py:246, :387, :440 |
+| Row shape | AutomationModel: id, user_id, folder_id?, name, data, meta?, is_active, last_run_at?, next_run_at?, expires_at?, state?, created_at, updated_at + AutomationResponse extras last_run, next_runs, user, write_access, access_grants — the webhook token is NULLED for non-owners | models/automations.py:180-196, :220-226; routers/automations.py:306 |
+| data JSON | triggers[] of {type:'schedule', rrule} or {type:'webhook', token?, allow_get?} — AT MOST ONE webhook trigger per automation (400 otherwise); action of {type:'prompt', prompt*, model_id*, machine?, target?} or {type:'code', code*, model_id*, machine?, target?} | models/automations.py:66-148; routers/automations.py:86-93 |
+| Create | `POST /create` AutomationForm{name*, data*, folder_id?, meta?, is_active? (default TRUE), expires_at?}; the webhook token is SERVER-GENERATED — clients never send it | models/automations.py:211-217, :248; routers/automations.py:288-289 |
+| Update | `POST /{id}/update` — FULL REPLACE, not a patch: name/folder_id/data/meta are assigned directly (an omitted meta is CLEARED); is_active applied iff not None AND the form default is True, so omitting it RE-ENABLES a paused automation — always send it explicitly; webhook tokens + target refs preserved server-side; a code change resets state | routers/automations.py:401; models/automations.py:356-389 |
+| Toggle | `POST /{id}/toggle` — NO body param; flips is_active → AutomationResponse | routers/automations.py:471-492 |
+| Run | `POST /{id}/run` — optional {variables}; fire-and-forget; last_run_at stamped before dispatch; returns AutomationResponse | routers/automations.py:498-536 |
+| Runs | `GET /{id}/runs` → BARE list of run rows {id, automation_id, chat_id, status, error, output, created_at} | routers/automations.py:694 |
+| Delete | `DELETE /{id}/delete` → the BARE boolean delete result with status 200 — a 200 body of `false` means nothing was removed; owner/admin only (403 otherwise) | routers/automations.py:627-648 |
+| Webhook trigger | `GET\|POST /hooks/{id}/{token}` — the token in the URL IS the credential; 404 unknown, 405 method not allowed (GET when allow_get false), 409 expired, 429 rate-limited, 202 accepted | routers/automations.py:582-621 |
+| Folder-scoped list | `GET /api/v1/folders/{id}/automations` → bare array with user_name/can_edit/can_manage | routers/folders.py:918-958 |
+
+Beacon deltas: `core/api/AutomationsApis.kt` (list/create/update/toggle/run/
+delete; the update body carries the COMPLETE form — untouched fields are echoed
+because the route is a full replace; delete decodes the bare boolean instead of
+trusting the 200 status); `feature/surfaces/AutomationsScreen.kt` (own
+`AutomationsViewModel`; paged list derives hasMore from `page*30 < total` since
+the wire has none; full-screen editor overlay — material3 1.4.0 has no Dialog;
+the model picker rides `OwuiApi.models()` → `/api/v1/models/list`). Sidebar/rail
+rows + the Settings toggle are gated by `features.enable_automations` (hidden
+when false); the route is `surface/automations` and refreshes on resume like the
+other drawer surfaces.

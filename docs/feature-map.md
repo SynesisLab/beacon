@@ -12,7 +12,7 @@ data flow behind it. Read alongside `CLAUDE.md` (OWUI feature audit) and
 | `onboarding` | instance + sign-in + MFA + model pick | `feature/onboarding/OnboardingScreen.kt` + `OnboardingViewModel.kt` |
 | `chat/new` | fresh chat (app start destination when onboarded) | `feature/chat/ChatScreen.kt` |
 | `chat/{chatId}` | open chat (branch = current leaf) | `feature/chat/ChatScreen.kt` |
-| `settings` | account, appearance, sign-out, Advanced row | `feature/settings/SettingsScreen.kt` + `SettingsViewModel.kt` |
+| `settings` | account, appearance, change password, sign-out, Advanced row | `feature/settings/SettingsScreen.kt` + `SettingsViewModel.kt` |
 | `settings/headers` | custom HTTP headers editor (ADR-0012) | `feature/settings/HeadersEditorScreen.kt` + `HeadersViewModel.kt` |
 | `surface/{key}` | key = `notes` / `memories` / `channels` / `files` / `workspace` / `tasks` (gated, B3) / `automations` (gated, B4) / `calendar` (gated, B5) / `teams` (gated, B6) | `feature/surfaces/*` (dispatch in `MainActivity.SurfaceRoute`) |
 | `folder/{id}/{name}/chats` | chats inside a folder | `feature/surfaces/FolderChatsScreen.kt` |
@@ -153,7 +153,7 @@ payloads MUST be org.json (nested-map toString gotcha).
 
 ## 6. Settings & data
 
-- `feature/settings/SettingsScreen.kt`: Appearance (System/Light/Dark → `ThemeMode`), sign-out, Advanced → headers
+- `feature/settings/SettingsScreen.kt`: Appearance (System/Light/Dark → `ThemeMode`), change password (gated `enable_password_change_form`, main.py:2516; `PasswordChangeDialog` → `OwuiApi.updatePassword`, sign-out on success — web parity), sign-out, Advanced → headers
 - `feature/settings/HeadersEditorScreen.kt` (+ CustomHeaders.kt rules: RFC tokens, Authorization reserved, CR/LF/NUL stripped, same-origin only — `attachInstanceAuth` in Interceptors) — blob in SecureStore alias `custom_headers`
 - `core/data/SessionStore.kt` — instance creds in **Keystore** (SecureStore.kt) + DataStore settings; wipe on sign-out
 - `core/data/ChatRepository.kt` — Room-first (§10): every screen reads Room; network writes through; partsJson normalized so UI = f(DB)

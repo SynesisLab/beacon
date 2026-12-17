@@ -6,6 +6,7 @@ import dev.beacon.core.data.AuthMethod
 import dev.beacon.core.data.SessionStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
@@ -16,6 +17,7 @@ import javax.inject.Inject
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val session: SessionStore,
+    private val api: dev.beacon.core.api.OwuiApi,
 ) : ViewModel() {
 
     data class UiState(
@@ -33,11 +35,19 @@ class SettingsViewModel @Inject constructor(
         val userRole: String? = null,
         /** App lock (biometric/device-credential gate at app open). */
         val appLock: Boolean = false,
+        /** ui.enable_password_change_form (main.py:2516; server default TRUE
+         *  config.py:1727) — gates the Change-password row. Pre-0.14 servers
+         *  omit the key (schema velocity → null → row hidden). */
+        val passwordChangeGate: Boolean = false,
     )
+
+    // The password-change gate is a CONFIG flag (not a session setting): read
+    // it from /api/config into a separate flow and fold it into the state.
+    private val _passwordChangeGate = MutableStateFlow(false)
 
     // Headers live in SecureStore (Keystore), not the settings DataStore — the
     // two flows combine for display only (names/count never enter settings.json).
-    val state: StateFlow<UiState> = combine(session.settings, session.customHeaders) { settings, headers ->
+    val state: StateFlow<UiState> = combine(session.settings, session.customHeaders, _passwordChangeGate) { settings, headers, gate ->
         UiState(
             serverUrl = settings.serverUrl,
             serverVersion = settings.serverVersion,
@@ -49,9 +59,18 @@ class SettingsViewModel @Inject constructor(
             hiddenNavRows = settings.hiddenNavRowsSet,
             userRole = settings.userRole,
             appLock = settings.appLock,
+            passwordChangeGate = gate,
         )
     }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState())
+
+    init {
+        viewModelScope.launch {
+            runCatching { api.config() }.getOrNull()?.let { config ->
+                _passwordChangeGate.value = config.features?.enable_password_change_form == true
+            }
+        }
+    }
 
     /** Force light/dark or follow the system (applies instantly via the theme collect). */
     fun setThemeMode(mode: dev.beacon.core.data.ThemeMode) {
@@ -83,6 +102,27 @@ class SettingsViewModel @Inject constructor(
     fun signOut() {
         viewModelScope.launch {
             session.signOut()
+        }
+    }
+
+    /**
+     * Settings → Change password: POST /auths/update/password (auths.py:330).
+     * On success the issued session is stale — sign out (web parity
+     * UpdatePassword.svelte: "Password updated. Please sign in again.").
+     * [onResult] receives null on success or a friendly error message.
+     */
+    fun changePassword(current: String, new: String, onResult: (String?) -> Unit) {
+        viewModelScope.launch {
+            runCatching { api.updatePassword(current, new) }
+                .onSuccess { ok ->
+                    if (ok) {
+                        session.signOut()
+                        onResult(null)
+                    } else {
+                        onResult("Password not updated. Check your current password.")
+                    }
+                }
+                .onFailure { e -> onResult(e.message ?: "Password not updated.") }
         }
     }
 }

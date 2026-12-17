@@ -49,10 +49,18 @@ fun SettingsScreen(
     onNavRowVisible: (String, Boolean) -> Unit = { _, _ -> },
     /** App lock toggle (biometric/device-credential gate at app open). */
     onAppLock: (Boolean) -> Unit = {},
+    /** Change password (B12): current + new → onResult(null) on success (the
+     *  VM signs out — the session is stale), else a friendly error. */
+    onChangePassword: (String, String, (String?) -> Unit) -> Unit = { _, _, _ -> },
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var confirming by rememberSaveable { mutableStateOf(false) }
+    var passwordDialog by rememberSaveable { mutableStateOf(false) }
+    var pwCurrent by rememberSaveable { mutableStateOf("") }
+    var pwNew by rememberSaveable { mutableStateOf("") }
+    var pwConfirm by rememberSaveable { mutableStateOf("") }
+    var pwError by rememberSaveable { mutableStateOf<String?>(null) }
 
     androidx.compose.material3.Scaffold(
         // Scaffold + bar so the content respects the system insets — the earlier
@@ -104,6 +112,21 @@ fun SettingsScreen(
                     }
                 },
             )
+            // B12 password change: gated by ui.enable_password_change_form
+            // (main.py:2516; server default TRUE config.py:1727) — hidden when
+            // the server doesn't expose it (e.g. trusted-header mode).
+            if (state.passwordChangeGate) {
+                SettingRow(
+                    icon = "⚿",
+                    title = { Text("Change password") },
+                    subtitle = "the issued session is stale afterwards — you sign in again",
+                    chevron = true,
+                    onClick = {
+                        pwCurrent = ""; pwNew = ""; pwConfirm = ""; pwError = null
+                        passwordDialog = true
+                    },
+                )
+            }
             SettingRow(
                 icon = "⇤",
                 title = { Text("Sign out", color = MaterialTheme.colorScheme.error) },
@@ -251,6 +274,74 @@ fun SettingsScreen(
             },
         )
     }
+
+    if (passwordDialog) {
+        PasswordChangeDialog(
+            onDismiss = { passwordDialog = false },
+            onSubmit = onChangePassword,
+        )
+    }
+}
+
+/** B12 password-change dialog (the form): current + new + confirm fields, a
+ *  client-side match check, then [onSubmit] (the VM verifies the current
+ *  password server-side and signs out on success). Extracted so the screenshot
+ *  test can render it without a click. */
+@Composable
+internal fun PasswordChangeDialog(
+    onDismiss: () -> Unit,
+    onSubmit: (String, String, (String?) -> Unit) -> Unit,
+) {
+    var pwCurrent by rememberSaveable { mutableStateOf("") }
+    var pwNew by rememberSaveable { mutableStateOf("") }
+    var pwConfirm by rememberSaveable { mutableStateOf("") }
+    var pwError by rememberSaveable { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Change password") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.OutlinedTextField(
+                    value = pwCurrent,
+                    onValueChange = { pwCurrent = it },
+                    label = { Text("Current password") },
+                    singleLine = true,
+                )
+                androidx.compose.material3.OutlinedTextField(
+                    value = pwNew,
+                    onValueChange = { pwNew = it },
+                    label = { Text("New password") },
+                    singleLine = true,
+                )
+                androidx.compose.material3.OutlinedTextField(
+                    value = pwConfirm,
+                    onValueChange = { pwConfirm = it },
+                    label = { Text("Confirm new password") },
+                    singleLine = true,
+                )
+                pwError?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val err = passwordFormError(pwNew, pwConfirm)
+                    if (err != null) {
+                        pwError = err
+                    } else {
+                        onSubmit(pwCurrent, pwNew) { result ->
+                            if (result == null) onDismiss() else pwError = result
+                        }
+                    }
+                },
+            ) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }
 
 @Composable
@@ -306,4 +397,14 @@ private fun SettingRow(
         if (chevron) Text("›", color = MaterialTheme.colorScheme.outlineVariant)
     }
     HorizontalDivider()
+}
+
+/** B12 password-form validation (pure): the new password must be present and
+ *  match the confirmation. Returns the error message, or null when the form is
+ *  submittable. The CURRENT password is verified server-side (auths.py:340-346,
+ *  400 on a mismatch) — not re-checked here. */
+internal fun passwordFormError(new: String, confirm: String): String? = when {
+    new.isBlank() -> "Enter a new password."
+    new != confirm -> "The passwords don't match."
+    else -> null
 }

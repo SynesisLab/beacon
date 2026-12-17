@@ -707,3 +707,27 @@ the created · expiry status line (relative under a week, localized date past it
 and a Revoke action that DELETEs the session and drops the row. Pure rules
 tested: the relative-time branches with a pinned clock, the blank-name fallback,
 and the status-line join.
+
+## Password change (2026-12-17, gap-analysis Phase 6 B12)
+
+Wire proof verified against the open-webui clone (v0.14.0 line) at
+/home/deck/open-webui; every Beacon delta below cites these lines.
+
+| Item | Evidence | file:line |
+| --- | --- | --- |
+| Route | `POST /api/v1/auths/update/password` `UpdatePasswordForm{password*, new_password*}` → `bool` (response_model=bool) | auths.py:330-334; models/auths.py:189-191 |
+| Current password | verified FIRST against the session user's hash (400 `INCORRECT_PASSWORD` on a mismatch); a missing session 400s `INVALID_CRED` | auths.py:340-346, :369-373 |
+| New password | passes `validate_password` (400 on a weak/invalid one); hashed then stored | auths.py:351-356 |
+| Auth changed | a concurrent auth change 409s "Authentication changed. Please sign in again." | auths.py:357-358 |
+| Trusted-header mode | 400 `ACTION_PROHIBITED` — the reverse proxy owns passwords | auths.py:337-338 |
+| On success | `disconnect_user_sessions` + publish `AUTH_PASSWORD_CHANGED`; the issued session is stale — the web signs out and returns to login | auths.py:360-367; UpdatePassword.svelte:33-40 |
+| Gate | `ui.enable_password_change_form` surfaces as `features.enable_password_change_form`; server default **TRUE** | main.py:2516; config.py:1727, :3336 |
+
+Beacon deltas: `core/api/OwuiApi.kt` — `updatePassword(password, newPassword)`
+posts `{password, new_password}` and decodes the bool.
+`feature/settings/SettingsViewModel.kt` — reads the gate from `/api/config`
+into `UiState.passwordChangeGate` and adds `changePassword(current, new,
+onResult)`; on success it signs out (web parity — the session is stale).
+`feature/settings/SettingsScreen.kt` — a gated "Change password" row in the
+Account card opens `PasswordChangeDialog` (current + new + confirm fields, a
+client-side match check via the pure `passwordFormError` rule, then submit).

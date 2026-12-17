@@ -17,6 +17,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.builtins.serializer
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -72,6 +73,27 @@ class OwuiApi @Inject constructor(
                 .post(body)
                 .build()
             client.newCall(request).await().decodeJson<SignInData>(json)
+        }
+
+    /**
+     * POST /api/v1/auths/update/password {password*, new_password*} → bool
+     * (auths.py:330-374). The CURRENT password is verified first (400 on a
+     * mismatch, ERROR_MESSAGES.INCORRECT_PASSWORD); the new one passes
+     * validate_password (400). On success the issued session is stale — the
+     * web signs out and returns to login (UpdatePassword.svelte), so the
+     * caller should too. Trusted-header mode 400s (the proxy owns passwords).
+     */
+    suspend fun updatePassword(password: String, newPassword: String): Boolean =
+        withContext(Dispatchers.IO) {
+            val body = buildJsonObject {
+                put("password", password)
+                put("new_password", newPassword)
+            }
+            val request = Request.Builder()
+                .url(joinUrl(instance(), "/api/v1/auths/update/password"))
+                .post(json.encodeToString(JsonObject.serializer(), body).toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client.newCall(request).await().decodeJson(Boolean.serializer(), json)
         }
 
     /**

@@ -517,6 +517,7 @@ private fun BeaconNavHost(
                         onOpenHeaders = { nav.navigate("settings/headers") },
                         onNavRowVisible = { row, visible -> vm.setNavRowHidden(row, !visible) },
                         onAppLock = vm::setAppLock,
+                        onChangePassword = vm::changePassword,
                         onClose = { nav.popBackStack() },
                     )
                 }

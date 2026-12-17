@@ -601,11 +601,29 @@ private fun BeaconNavHost(
                     arguments = listOf(navArgument("id") { type = NavType.StringType }),
                 ) { entry ->
                     val writeVm: dev.beacon.feature.surfaces.SurfaceWriteViewModel = hiltViewModel()
+                    val channelId = entry.arguments?.getString("id").orEmpty()
                     dev.beacon.feature.surfaces.ChannelChatScreen(
                         writeModel = writeVm,
-                        channelId = entry.arguments?.getString("id").orEmpty(),
+                        channelId = channelId,
                         channelName = android.net.Uri.decode(entry.arguments?.getString("name").orEmpty()),
+                        encryptedGate = gateUi.encryptedChannelsGate,
+                        onOpenEncrypted = { nav.navigate("channel/$channelId/encrypted") },
                         onBack = { nav.popBackStack() },
+                    )
+                }
+                composable(
+                    route = "channel/{id}/encrypted",
+                    arguments = listOf(navArgument("id") { type = NavType.StringType }),
+                ) { entry ->
+                    val e2eeVm: dev.beacon.feature.surfaces.EncryptedChannelViewModel = hiltViewModel()
+                    val e2eeUi by e2eeVm.ui.collectAsStateWithLifecycle()
+                    val channelId = entry.arguments?.getString("id").orEmpty()
+                    androidx.compose.runtime.LaunchedEffect(channelId) { e2eeVm.start(channelId) }
+                    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { e2eeVm.stop() } }
+                    dev.beacon.feature.surfaces.EncryptedChannelScreen(
+                        ui = e2eeUi,
+                        onBack = { nav.popBackStack() },
+                        onSend = e2eeVm::send,
                     )
                 }
                 composable(

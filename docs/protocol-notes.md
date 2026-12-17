@@ -731,3 +731,38 @@ onResult)`; on success it signs out (web parity — the session is stale).
 `feature/settings/SettingsScreen.kt` — a gated "Change password" row in the
 Account card opens `PasswordChangeDialog` (current + new + confirm fields, a
 client-side match check via the pure `passwordFormError` rule, then submit).
+
+## Encrypted channels (2026-12-17, gap-analysis Phase 6 B13)
+
+Wire proof verified against the open-webui clone (v0.14.0 line) at
+/home/deck/open-webui; every Beacon delta below cites these lines.
+
+| Item | Evidence | file:line |
+| --- | --- | --- |
+| Gate | `channels.encryption.enable` surfaces as `features.enable_encrypted_channels` | main.py:2533; config.py:3359 |
+| Relay transport | Socket.IO `encryption:<action>` emits (one handler per action) + `encryption:event` receives; NOT a {data:{type}} envelope — raw {kind, sender, packet, ...view, sequence} | socket/encryption.py:112-116, :169-178 |
+| Eligibility | authorize requires websocket transport + authenticated user + channel `type == 'dm'` OR private group + membership | socket/encryption.py:117-130 |
+| Discovery | `encryption:status` {channel} → {ok, available, session} — a live session with a host key decides join-vs-start | socket/encryption.py:361-366 |
+| Reserve | `start` requires no state; `join` requires the session id + a host key; ack carries {ok, participation, ...view} | socket/encryption.py:281-308 |
+| Bind | key must base64-decode to EXACTLY 32 bytes (AES-256); a joiner's bind ALSO sends its key as `packet` → the host receives a `candidate` event and admits | socket/encryption.py:304-317 |
+| Admit | host-only `packet` kind='admit' {target, welcome}; joiners are un-admitted until then; mls packets forward to ADMITTED members except the sender | socket/encryption.py:322-338 |
+| Packet cap | MAX_PACKET = 1 MiB; `packet()` requires non-empty base64 | socket/encryption.py:27, :40-46 |
+| Ended | relay failure emits `encryption:event` {kind:'ended'} to the sid | socket/encryption.py:395-401 |
+| Web client | `Conversation` + `canUseEncryption` (gate + role/permission check); crypto runs in a VENDORED WASM Session (MLS welcome/candidate/admit/mls kinds) | src/lib/encryption/client.ts:46-56, :76+; vendor/encryption_bg.wasm; worker.ts |
+| Web entry | "Join encrypted chat" → /channels/{id}/encrypted, gated by canUseEncryption | Channel.svelte:596-601 |
+
+Beacon deltas: `core/encryption/E2eeCrypto.kt` — the symmetric core ported
+from the WASM Session: per-member 32-byte AES-256 key, AES-GCM message
+packets (`base64(iv ‖ ciphertext+tag)`, random IV per packet).
+`core/network/socket/OwuiSocket.kt` — `encryption:event` handler
+(`encryptionEvents` SharedFlow) + `emitEncryption(action, data, ack)` (the
+relay RETURNS a dict per action; the Java client's Ack carries it).
+`feature/surfaces/EncryptedChannelScreen.kt` — EncryptedChannelViewModel
+drives the full relay flow (status → start/join → bind → candidate/admit →
+welcome → mls packets) with a participation→key map; the screen renders the
+participant strip, decrypted messages, and the "aren't saved" notice.
+`feature/surfaces/SurfaceWriteScreens.kt` — ChannelChatScreen gains a gated
+lock action (the web's "Join encrypted chat" affordance).
+`feature/surfaces/SurfaceViewModel.kt` — `encryptedChannelsGate` from
+`features.enable_encrypted_channels`. `MainActivity.kt` — the
+`channel/{id}/encrypted` route.

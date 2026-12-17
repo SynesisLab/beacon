@@ -82,6 +82,10 @@ data class LoaderState(
      *  HARDCODED True on v0.14.0+; pre-0.14 servers omit the key (schema
      *  velocity → null → row hidden). */
     val sessionsGate: Boolean = false,
+    /** channels.encryption.enable (main.py:2533; config.py:3359) — gates the
+     *  encrypted-channel entry in ChannelChatScreen (the web's "Join encrypted
+     *  chat" affordance, Channel.svelte:596-601). */
+    val encryptedChannelsGate: Boolean = false,
     /** Per-user workspace permission `skills` — NOT a config flag: the session
      *  payload carries it (auths.py:256); gates the Workspace Skills section
      *  exactly like the web (Workspace.svelte:56). */
@@ -140,6 +144,7 @@ class WorkspaceApisLoader @Inject constructor(
                         notificationsGate = features?.enable_notifications == true,
                         appsGate = features?.enable_apps == true,
                         sessionsGate = features?.auth_sessions == true,
+                        encryptedChannelsGate = features?.enable_encrypted_channels == true,
                     )
                 } catch (_: Exception) {
                 }

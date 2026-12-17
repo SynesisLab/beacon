@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -963,6 +964,8 @@ fun ChannelChatScreen(
     writeModel: SurfaceWriteViewModel,
     channelId: String,
     channelName: String,
+    encryptedGate: Boolean = false,
+    onOpenEncrypted: () -> Unit = {},
     onBack: () -> Unit,
 ) {
     val state by writeModel.state.collectAsStateWithLifecycle()
@@ -977,7 +980,24 @@ fun ChannelChatScreen(
     }
 
     Scaffold(
-        topBar = { SurfaceTopBar(channelName.ifBlank { "Channel" }, onBack) },
+        topBar = {
+            SurfaceTopBar(
+                channelName.ifBlank { "Channel" },
+                onBack,
+                // B13: the web's "Join encrypted chat" affordance
+                // (Channel.svelte:596-601), gated by
+                // features.enable_encrypted_channels (main.py:2533).
+                actions = if (encryptedGate) {
+                    {
+                        IconButton(onClick = onOpenEncrypted) {
+                            Icon(Icons.Filled.Lock, contentDescription = "Encrypted chat")
+                        }
+                    }
+                } else {
+                    null
+                },
+            )
+        },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             state.error?.let {
@@ -1115,7 +1135,7 @@ private fun AppEmbedView(embed: dev.beacon.core.api.AppEmbedRow, modifier: Modif
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SurfaceTopBar(title: String, onBack: () -> Unit) {
+private fun SurfaceTopBar(title: String, onBack: () -> Unit, actions: (@Composable () -> Unit)? = null) {
     TopAppBar(
         title = {
                     Text(title, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
@@ -1125,6 +1145,7 @@ private fun SurfaceTopBar(title: String, onBack: () -> Unit) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
             }
         },
+        actions = actions?.let { act -> { act() } } ?: {},
     )
 }
 

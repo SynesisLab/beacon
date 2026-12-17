@@ -148,6 +148,14 @@ class OwuiSocket @Inject constructor(
     /** All chat/channel/note events, raw. The engine/UI folds what it owns. */
     val events: SharedFlow<SocketEnvelope> = _events
 
+    private val _encryptionEvents = MutableSharedFlow<JsonObject>(
+        extraBufferCapacity = 256,
+        onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST,
+    )
+    /** B13 encrypted-channel relay events (`encryption:event`): the raw payload
+     *  ({kind, sender, packet, ...view, sequence}) for the E2EE session. */
+    val encryptionEvents: SharedFlow<JsonObject> = _encryptionEvents
+
     private var socket: Socket? = null
     /** origin|token-tail this session was opened for (reconnect detection). */
     private var openedFor: String? = null
@@ -255,6 +263,13 @@ class OwuiSocket @Inject constructor(
             for (name in EVENT_NAMES) on(name) { args ->
                 handleEvent(name, args)
             }
+            // B13 encrypted-channel relay events (socket/encryption.py:169-178
+            // deliver `encryption:event` per member). The payload is NOT a
+            // {data:{type}} envelope — it is the raw {kind, sender, packet,
+            // ...view, sequence} object, so it gets its own handler.
+            on("encryption:event") { args ->
+                (toTree(args.firstOrNull()) as? JsonObject)?.let { _encryptionEvents.tryEmit(it) }
+            }
             connect()
         }
         socket = client
@@ -317,6 +332,36 @@ class OwuiSocket @Inject constructor(
     fun emitUserJoin(token: String) {
         runCatching { socket?.emit("user-join", orgJson(mapOf("auth" to mapOf("token" to token)))) }
     }
+
+    /**
+     * B13 encrypted-channel relay action (`encryption:<action>`,
+     * socket/encryption.py:112-116 registers one handler per action). The
+     * payload must be an org.json object — the Java-client encoder does NOT
+     * convert Kotlin maps (the wire lesson at :116-121). The relay RETURNS a
+     * dict per action (status/start/join/bind/packet/leave), so [ack] receives
+     * it as a parsed JsonObject (null on a transport failure).
+     */
+    fun emitEncryption(action: String, data: Map<String, Any?>, ack: ((JsonObject?) -> Unit)? = null): Boolean =
+        runCatching {
+            val payload = orgJson(data)
+            if (ack == null) {
+                socket?.emit("encryption:$action", payload)
+            } else {
+                socket?.emit(
+                    "encryption:$action",
+                    payload,
+                    io.socket.client.Ack { args ->
+                        val obj = args.firstOrNull() as? org.json.JSONObject
+                        ack(obj?.let { json ->
+                            runCatching {
+                                kotlinx.serialization.json.Json.parseToJsonElement(json.toString()) as? JsonObject
+                            }.getOrNull()
+                        })
+                    },
+                )
+            }
+            true
+        }.getOrDefault(false)
 
     /**
      * Chat-room presence (socket/main.py:866-925 `events:chat`): the client

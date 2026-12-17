@@ -1,6 +1,7 @@
 package dev.beacon.core.api
 
 import dev.beacon.core.api.dto.AppConfig
+import dev.beacon.core.api.dto.MfaChallengeData
 import dev.beacon.core.api.dto.ModelsPage
 import dev.beacon.core.api.dto.SignInData
 import dev.beacon.core.api.dto.VersionInfo
@@ -221,6 +222,49 @@ class ProtocolDecodeTest {
         assertEquals(null, f.enable_calendar)
         assertEquals(null, f.enable_teams)
         assertEquals(null, f.websocket_heartbeat_interval)
+    }
+
+    // GET /api/config oauth — main.py:2485-2492: `providers` is a FLAT
+    // {providerKey: displayName} map (OAUTH_PROVIDERS items' .get('name',
+    // name)); EMPTY when oauth.enable is false — the web hides the login
+    // buttons and the auto-redirect on an empty map (auth/+page.svelte:235,
+    // :467). Object-shaped values and blank names are schema velocity: the
+    // decode tolerates both (label falls back to the key).
+    @Test
+    fun config_oauthProviders() {
+        val enabled = json.decodeFromString<AppConfig>(
+            """{"oauth": {"providers": {"google": "Google", "github": "GitHub"}, "auto_redirect": false}}""",
+        )
+        assertEquals(mapOf("google" to "Google", "github" to "GitHub"), enabled.oauth!!.providerLabels)
+        assertEquals(false, enabled.oauth!!.autoRedirect)
+
+        // oauth.enable false → the server sends an empty map.
+        val disabled = json.decodeFromString<AppConfig>(
+            """{"oauth": {"providers": {}, "auto_redirect": null}}""",
+        )
+        assertTrue(disabled.oauth!!.providerLabels.isEmpty())
+        assertEquals(false, disabled.oauth!!.autoRedirect)
+
+        // Tolerated shapes: object-with-name, blank name (falls back to key),
+        // and a missing oauth block entirely (pre-existing servers).
+        val shaped = json.decodeFromString<AppConfig>(
+            """{"oauth": {"providers": {"oidc": {"name": "Corporate SSO"}, "feishu": ""}}}""",
+        )
+        assertEquals(mapOf("oidc" to "Corporate SSO", "feishu" to "feishu"), shaped.oauth!!.providerLabels)
+        val noOauth = json.decodeFromString<AppConfig>("""{"status": true}""")
+        assertEquals(null, noOauth.oauth)
+    }
+
+    // POST /api/v1/auths/mfa/challenge → MfaChallengeResponse
+    // (models/auths.py:123-126; route mfa.py:107-127).
+    @Test
+    fun mfaChallengeResponse_decodes() {
+        val challenge = json.decodeFromString<MfaChallengeData>(
+            """{"next_step": "verify", "challenge_token": "abc123", "expires_in": 300, "extra": 1}""",
+        )
+        assertEquals("verify", challenge.next_step)
+        assertEquals("abc123", challenge.challenge_token)
+        assertEquals(300, challenge.expires_in)
     }
 
     // GET /api/config default_prompt_suggestions — 0.13 servers send

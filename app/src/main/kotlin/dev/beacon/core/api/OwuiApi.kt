@@ -2,6 +2,7 @@ package dev.beacon.core.api
 
 import dev.beacon.core.api.dto.AppConfig
 import dev.beacon.core.api.dto.ModelsPage
+import dev.beacon.core.api.dto.MfaChallengeData
 import dev.beacon.core.api.dto.MfaSetupData
 import dev.beacon.core.api.dto.OwuiModel
 import dev.beacon.core.api.dto.SignInData
@@ -130,6 +131,30 @@ class OwuiApi @Inject constructor(
             put("recovery", kotlinx.serialization.json.JsonPrimitive(recovery))
         })).await().decodeJson<SignInData>(json)
     }
+
+    /**
+     * POST /challenge — the OAuth-callback bootstrap (mfa.py:107-127). The
+     * OAuth callback lands on /auth?mfa=1 and stashes the challenge in the
+     * mfa_challenge cookie (oauth.py:2419-2427 — httponly, path
+     * /api/v1/auths/mfa); this endpoint reads it from the Cookie header and
+     * returns the step (enroll|verify|recover) + challenge_token
+     * (MfaChallengeResponse, models/auths.py:123-126). The origin guard
+     * (mfa.py:110-114) demands Origin == the configured webui.url origin —
+     * we send the instance origin; a mismatch 403s and the caller fails soft.
+     */
+    suspend fun mfaChallenge(instanceUrl: String, challengeToken: String): MfaChallengeData =
+        withContext(Dispatchers.IO) {
+            val request = Request.Builder()
+                .url(joinUrl(instanceUrl, "/api/v1/auths/mfa/challenge"))
+                .header("Cookie", "mfa_challenge=$challengeToken")
+                .header("Origin", instanceUrl)
+                .post(
+                    kotlinx.serialization.json.JsonObject(emptyMap()).toString()
+                        .toRequestBody("application/json; charset=utf-8".toMediaType()),
+                )
+                .build()
+            client.newCall(request).await().decodeJson<MfaChallengeData>(json)
+        }
 
     /** GET /api/v1/configs/models/defaults → {DEFAULT_MODEL_METADATA{
      *  capabilities, defaultFeatureIds?, builtinTools?}} — USER-readable

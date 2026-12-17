@@ -348,6 +348,9 @@ private fun BeaconNavHost(
                             continueAfterRecoveryCodes = vm::continueAfterRecoveryCodes,
                             chooseModel = vm::chooseModel,
                             finish = vm::finish,
+                            startOAuth = vm::startOAuth,
+                            closeOAuth = vm::closeOAuth,
+                            onOAuthResult = vm::onOAuthResult,
                         ),
                     )
                 }

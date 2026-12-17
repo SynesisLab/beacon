@@ -18,6 +18,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -56,6 +57,10 @@ data class OnboardingActions(
     val continueAfterRecoveryCodes: () -> Unit,
     val chooseModel: (String) -> Unit,
     val finish: () -> Unit,
+    // Phase 3 C — OAuth provider buttons + login sheet.
+    val startOAuth: (String) -> Unit,
+    val closeOAuth: () -> Unit,
+    val onOAuthResult: (OnboardingViewModel.OAuthResult) -> Unit,
 )
 
 @Composable
@@ -80,11 +85,25 @@ fun OnboardingScreen(
         }
     }
 
-    when (state.step) {
-        // The model pick is dropped (mockup 11): success auto-finishes with
-        // the first model; Models only renders when the server lists none.
-        OnboardingViewModel.Step.Models -> ModelsStep(state, actions, modifier)
-        else -> OnePage(state, actions, modifier)
+    androidx.compose.foundation.layout.Box(modifier = modifier.fillMaxSize()) {
+        when (state.step) {
+            // The model pick is dropped (mockup 11): success auto-finishes with
+            // the first model; Models only renders when the server lists none.
+            OnboardingViewModel.Step.Models -> ModelsStep(state, actions, Modifier)
+            else -> OnePage(state, actions, Modifier)
+        }
+        // The provider's login sheet (OAuthProviderSheet) — a full-screen
+        // overlay above the page content; the callback result flows back
+        // through actions.onOAuthResult. Box child order puts it on top.
+        state.oauthProvider?.let { provider ->
+            OAuthProviderSheet(
+                providerKey = provider,
+                displayName = state.oauthProviders[provider] ?: provider,
+                instanceUrl = state.urlDraft,
+                onClose = actions.closeOAuth,
+                onResult = actions.onOAuthResult,
+            )
+        }
     }
 }
 
@@ -193,6 +212,43 @@ private fun OnePage(
                         shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth().contentType(ContentType.Password),
                     )
+                }
+            }
+        }
+
+        // ── OAuth providers (Phase 3 C) ─────────────────────────────────
+        // /api/config oauth.providers (main.py:2485-2492); the web renders one
+        // button per provider under the form (auth/+page.svelte:467-596).
+        // Hidden entirely when the map is empty (oauth.enable false).
+        if (state.step == OnboardingViewModel.Step.Auth && state.oauthProviders.isNotEmpty()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                HorizontalDivider(
+                    modifier = Modifier.weight(1f),
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
+                Text(
+                    "or",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                HorizontalDivider(
+                    modifier = Modifier.weight(1f),
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
+            }
+            state.oauthProviders.forEach { (providerKey, providerLabel) ->
+                OutlinedButton(
+                    onClick = { actions.startOAuth(providerKey) },
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Continue with $providerLabel", style = MaterialTheme.typography.labelLarge)
                 }
             }
         }

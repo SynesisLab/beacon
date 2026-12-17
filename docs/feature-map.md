@@ -43,6 +43,7 @@ key, recovery codes) → model pick.
 - `GET /api/v1/auths/` (session user, `sessionUser`), `GET /api/v1/models/list?page=1` (`models`)
 - MFA `/recover` = admin reset token only — deliberately a typed message.
 - Sign-out = **client-side** secure wipe (`SessionStore.signOut`, SessionStore.kt:148) — no server call. Any credentialed 401 (with `/api/config` still 200) sets `session.authExpired` → banner → sign-out (`core/network/Interceptors.kt`).
+- OAuth sign-in: `/api/config` `oauth.providers` (main.py:2485-2492) → one button per provider under the form (auth/+page.svelte:467-596 parity); empty map (oauth disabled) hides them all. The WebView sheet (OAuthProviderSheet) loads `{base}/oauth/{provider}/login` (main.py:3069-3071), intercepts the `{base}/auth` callback (oauth.py:2360-2367) by exact path + instance host, reads the `token` cookie (httponly=false, oauth.py:2430-2437) and adopts it under the password alias; `?mfa=1` + `mfa_challenge` cookie → `POST /api/v1/auths/mfa/challenge` bootstrap (mfa.py:107-127) → the existing MFA steps. SSO-only auto-redirect parity (auth/+page.svelte:230-246). Proofs: docs/protocol-notes.md §OAuth.
 - The remembered DOMAIN survives sign-out (`serverUrl` is kept; only auth + identity reset) → the URL field prefills on re-auth. Model resolution follows the WEB chain: device pick → user-settings `models` list → admin `default_models` → first available (every id gated to non-hidden models).
 
 ## 3. Chat surface (the core)

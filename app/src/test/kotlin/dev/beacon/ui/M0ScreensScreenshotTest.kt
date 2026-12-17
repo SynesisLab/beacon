@@ -45,6 +45,12 @@ class M0ScreensScreenshotTest {
         step = OnboardingViewModel.Step.Auth,
         authMode = AuthMethod.ApiKey,
     )
+    // Phase 3 C: the config's oauth providers render as sign-in buttons.
+    private val oauthState = OnboardingViewModel.UiState(
+        step = OnboardingViewModel.Step.Auth,
+        authMode = AuthMethod.Password,
+        oauthProviders = mapOf("google" to "Google", "github" to "GitHub"),
+    )
     private val modelsState = OnboardingViewModel.UiState(
         step = OnboardingViewModel.Step.Models,
         models = models,
@@ -92,6 +98,7 @@ class M0ScreensScreenshotTest {
         setMfaCodeDraft = {}, setMfaRecoveryMode = {}, submitMfaCode = {},
         submitMfaEnrollConfirm = {}, continueAfterRecoveryCodes = {},
         chooseModel = {}, finish = {},
+        startOAuth = {}, closeOAuth = {}, onOAuthResult = {},
     )
     private val chatActionsAll = ChatActions(
         onDraft = {}, onSend = {}, onStop = {}, onOpenModelPicker = {},
@@ -132,6 +139,14 @@ class M0ScreensScreenshotTest {
     fun onboarding_auth_light() {
         render { OnboardingScreen(authState, onboardingActions) }
         capture("Onboarding/onboarding_auth_light")
+    }
+
+    @Test
+    fun onboarding_auth_oauth_light() {
+        // Phase 3 C: /api/config oauth.providers → one button per provider
+        // (auth/+page.svelte:467-596 parity); empty map hides them all.
+        render { OnboardingScreen(oauthState, onboardingActions) }
+        capture("Onboarding/onboarding_auth_oauth_light")
     }
 
     @Test

@@ -30,6 +30,8 @@ data class AppConfig(
     val default_models: String? = null,
     /** ui.* — stores/index.ts:437-446 (iframe_csp = the admin's artifact-embed CSP). */
     val ui: UiConfig? = null,
+    /** oauth — main.py:2485-2492 (Phase 3 C): provider buttons + auto-redirect. */
+    val oauth: OAuthConfig? = null,
     /** ui.prompt_suggestions → /api/config default_prompt_suggestions (main.py:2505;
      *  web renders ≤3 as chips on the empty-chat placeholder, ChatPlaceholder.svelte). */
     val default_prompt_suggestions: List<PromptSuggestion>? = null,
@@ -60,6 +62,35 @@ data class PromptSuggestion(
 data class UiConfig(
     val iframe_csp: String? = null,
 )
+
+/**
+ * GET /api/config `oauth` block — main.py:2485-2492. `providers` maps the
+ * provider key → display name (flat strings: OAUTH_PROVIDERS items'
+ * `provider.get('name', name)`); it is EMPTY when `oauth.enable` is false —
+ * the web hides both the login buttons and the auto-redirect on an empty map
+ * (auth/+page.svelte:235, :467). `auto_redirect` mirrors the OAUTH_AUTO_REDIRECT
+ * env. Decoded as JsonElement elements so an object-shaped provider value
+ * (schema velocity) never crashes the decode; use [providerLabels].
+ */
+@Serializable
+data class OAuthConfig(
+    val providers: Map<String, kotlinx.serialization.json.JsonElement> = emptyMap(),
+    val auto_redirect: Boolean? = null,
+) {
+    /** Provider key → display label; falls back to the key when unnamed. */
+    val providerLabels: Map<String, String>
+        get() = providers.mapValues { (key, value) ->
+            val name = when (value) {
+                is kotlinx.serialization.json.JsonPrimitive -> value.content
+                is kotlinx.serialization.json.JsonObject ->
+                    (value["name"] as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
+                else -> ""
+            }
+            name.ifBlank { key }
+        }
+
+    val autoRedirect: Boolean get() = auto_redirect == true
+}
 
 /** features.* keys verified in main.py features block (M0 subset). */
 @Serializable
@@ -184,6 +215,20 @@ data class SignInData(
 data class MfaSetupData(
     val manual_key: String,
     val qr_code: String? = null,
+)
+
+/**
+ * POST /api/v1/auths/mfa/challenge → MfaChallengeResponse (models/auths.py:123-126;
+ * route mfa.py:107-127). The OAuth callback delivers the challenge via the
+ * mfa_challenge cookie (oauth.py:2419-2427); this endpoint reads it from the
+ * Cookie header and names the step (enroll|verify|recover) plus the challenge
+ * token that verify/enroll-confirm then consume (MfaVerifyForm auths.py:155-157).
+ */
+@Serializable
+data class MfaChallengeData(
+    val next_step: String = "",
+    val challenge_token: String = "",
+    val expires_in: Int? = null,
 )
 
 /**

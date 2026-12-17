@@ -363,3 +363,32 @@ fires — same call_id pairing, same detailRuns grouping; `StoredMessage.meta`
 + `RenderMessage.internalType` drive the internal rows (InternalRows.kt,
 DiffBlock.kt). No config gate: the parts exist only when the wire delivers
 them (upstream gates agent SURFACES with `enable_subagents`, not chat rows).
+
+## OAuth sign-in (2026-12-17, gap-analysis Phase 3 C)
+
+| Topic | Finding | Proof |
+| --- | --- | --- |
+| Config block | `GET /api/config` `oauth` = `{providers: {key: displayNameString}, auto_redirect: bool|null}` — values are FLAT strings (`provider.get('name', name)`); EMPTY map when `oauth.enable` false; the web hides buttons AND auto-redirect on an empty map | main.py:2485-2492; auth/+page.svelte:235, :467 |
+| Login route | `GET /oauth/{provider}/login` starts the provider flow; callback at `/oauth/{provider}/login/callback` (+ legacy path) | main.py:3069-3071, :3074-3092 |
+| Callback redirect | ALWAYS 302s to `{redirect_base_url}/auth` where `redirect_base_url = webui.url or request.base_url`; carries exactly one signal: `?error=…` (URL-encoded), `?pending=1` (awaiting admin activation), `?mfa=1`, or nothing (plain token) | oauth.py:2360-2367, :2415-2417, :2419-2428 |
+| Token cookie | `token` — httponly=FALSE, so a client can read it; the web reads document.cookie on /auth and adopts it | oauth.py:2430-2437; auth/+page.svelte:163-189 |
+| MFA cookie | `mfa_challenge` — httponly, path-scoped `/api/v1/auths/mfa`; its VALUE is the challenge_token | oauth.py:2419-2427; mfa.py:32 |
+| MFA bootstrap | `POST /api/v1/auths/mfa/challenge` reads the challenge from the Cookie header (no body) and names the step; origin guard demands `Origin` == configured webui.url origin (403 otherwise); response `{next_step: enroll|verify|recover, challenge_token, expires_in}` — the SAME token verify/enroll-confirm consume; enroll can REPLACE (mfa.py:184-185) | mfa.py:107-127 (origin :110-114), :183-188; models/auths.py:123-126 |
+| Token identity | the OAuth session JWT is the same shape a password sign-in yields (`source='oauth'`) — same session store, same alias bucket | utils/auth.py:703-727 (create_signin_response) |
+| Auto-redirect rule | the web auto-opens the single provider ONLY when `auto_redirect && providers.size==1 && features.auth != false && enable_login_form === false && !enable_ldap && !auth_trusted_header && !onboarding` | auth/+page.svelte:230-246 |
+
+Beacon deltas: `OAuthConfig` decodes the config block tolerantly (object-shaped
+provider names and blank names fall back to the key — schema velocity);
+provider buttons + "or" divider render on the Auth step when the map is
+non-empty (auth/+page.svelte:467-596 parity); `autoRedirectProvider` mirrors
+the web's SSO-only rule exactly. The login sheet (OAuthProviderSheet) hosts
+`{base}/oauth/{provider}/login` in a WebView on the DEFAULT global cookie
+store, intercepts the callback by EXACT path `/auth` + instance-host match
+(Keycloak-style `/…/auth` endpoints never match), reads `token`/`mfa_challenge`
+via CookieManager (retrying the cookie-store race, then failing), and feeds
+`OAuthResult` back: token → `adoptCredentials(AuthMethod.Password, token)`
+(same Keystore alias as password sign-in); challenge → `mfaChallenge` bootstrap
+→ the existing MfaVerify/MfaEnroll steps. KNOWN LIMITATION: when the instance's
+`webui.url` is configured on a DIFFERENT host, the callback redirects there and
+the host check does not match — sign-in completes in the sheet but Beacon does
+not intercept; the user closes and signs in by password/API key.

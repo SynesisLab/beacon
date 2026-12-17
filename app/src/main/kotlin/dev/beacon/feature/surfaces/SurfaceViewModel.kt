@@ -86,6 +86,10 @@ data class LoaderState(
      *  encrypted-channel entry in ChannelChatScreen (the web's "Join encrypted
      *  chat" affordance, Channel.svelte:596-601). */
     val encryptedChannelsGate: Boolean = false,
+    /** tether (main.py:2498 — ENABLE_WEBSOCKET_SUPPORT AND single-worker or
+     *  redis) — gates the B16 tether feed (TetherClient + TetherCoordinator;
+     *  the coordinator consumes this gate itself — no Settings row). */
+    val tetherGate: Boolean = false,
     /** Per-user workspace permission `skills` — NOT a config flag: the session
      *  payload carries it (auths.py:256); gates the Workspace Skills section
      *  exactly like the web (Workspace.svelte:56). */
@@ -145,6 +149,7 @@ class WorkspaceApisLoader @Inject constructor(
                         appsGate = features?.enable_apps == true,
                         sessionsGate = features?.auth_sessions == true,
                         encryptedChannelsGate = features?.enable_encrypted_channels == true,
+                        tetherGate = features?.tether == true,
                     )
                 } catch (_: Exception) {
                 }

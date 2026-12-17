@@ -25,7 +25,10 @@ import javax.inject.Singleton
 class SecureStore @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
-    private val keystore: KeyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+    // Lazy: "AndroidKeyStore" is device-only (absent under Robolectric), and
+    // TetherCoordinator's app-wide injection anchor now constructs this at
+    // process start. First secret access initializes it, as before.
+    private val keystore: KeyStore by lazy { KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) } }
     private val random = SecureRandom()
 
     fun store(alias: String, plaintext: String) {

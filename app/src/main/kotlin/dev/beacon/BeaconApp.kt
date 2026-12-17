@@ -2,10 +2,19 @@ package dev.beacon
 
 import android.app.Application
 import dagger.hilt.android.HiltAndroidApp
+import dev.beacon.core.network.tether.TetherCoordinator
 import timber.log.Timber
+import javax.inject.Inject
 
 @HiltAndroidApp
 class BeaconApp : Application() {
+
+    /** B16 tether feed lifecycle (self-starting singleton): injected here so
+     *  it lives for the process — connects while signed in + features.tether,
+     *  drops on sign-out. Field injection runs before onCreate. */
+    @Inject
+    lateinit var tetherCoordinator: TetherCoordinator
+
     override fun onCreate() {
         super.onCreate()
         if (BuildConfig.DEBUG) {

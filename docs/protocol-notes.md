@@ -789,3 +789,38 @@ the model picker (non-hidden models), the ephemeral chat/completions streams
 generation. `feature/playground/PlaygroundScreen.kt` — the three-tab screen.
 `feature/home/BeaconSidebar.kt` — the Playground row (admin-gated).
 `MainActivity.kt` — the `surface/playground` route + activeRow mapping.
+
+## Tether device feed (2026-12-17, gap-analysis Phase 6 B16)
+
+Wire proof verified against the open-webui clone (v0.14.0 line) at
+/home/deck/open-webui; every Beacon delta below cites these lines.
+
+| Item | Evidence | file:line |
+| --- | --- | --- |
+| Endpoint | `WS /api/v1/tether/connect` — one long-lived socket per device | routers/tether.py:34 |
+| Gate | `features.tether` = ENABLE_WEBSOCKET_SUPPORT AND (UVICORN_WORKERS == 1 or REDIS_URL) | main.py:2498 |
+| Handshake | client sends one `hello` text frame (10 s window): {type, version ∈ {1,2}, window ≥ CHUNK, services, connections, notifications, token, connection_id (UUID), name} | routers/tether.py:40-64 |
+| Token rule | the token MUST decode to a session JWT carrying `sid` + `typ: session` — "A renewable human session is required"; API keys rejected; the session row must exist with a refresh token | routers/tether.py:52-59 |
+| Name rule | 1–100 chars after trim (server trims) | routers/tether.py:61-64 |
+| Replacement | a reconnect with the same `connection_id` closes the old socket 1000 | routers/tether.py:84-85 |
+| Ready ack | server replies `{'type':'ready', notifications, window, max_concurrent_streams}` | routers/tether.py:86-88 |
+| Close codes | 4001 = ALL server errors — handshake rejection (:100), expired session (:119), catch-all (:173); 1000 = replaced (:85) or redis-refresh failure (:111); 1011 = hub-internal (utils/tether.py:310, :380) | routers/tether.py; utils/tether.py |
+| Effect while connected | the device appears as a machine row `tether:<connection_id>` (name = presence name, url `tether://<id>`, auth none) while its session stays renewable | utils/tether.py:558-583 (:571-572) |
+| Change broadcast | `changed(user_id)` drops the cached model list + notifies open pages | routers/tether.py:25-31 |
+| Stream frames | after `ready`, binary frames: `!I` header-length ‖ header-JSON ‖ data; header ≤4096 B, `stream` = 36-char UUID, `sequence` int ≥0, data ≤ CHUNK (65536, utils/tether.py:20); WINDOW clamps at 4 MiB (:22) | utils/tether.py:110-131 |
+| Mid-session updates | JSON text frames update services/connections/name/token (name re-validated 1–100) | routers/tether.py:128-153 |
+
+Beacon deltas: `core/network/tether/TetherClient.kt` — hello build + binary
+frame decode (pure), presence/drops/lastCloseCode StateFlows, generation
+invalidation against stale callbacks. `core/network/tether/TetherCoordinator.kt`
+— lifecycle: connects only when signed in with AuthMethod.Password AND
+features.tether (the hello token needs sid+typ=session, so API-key sessions
+never connect — hide, don't crash); 4001 → `session.markAuthExpired()` (the M4
+401 signal — the re-auth banner drives the reconnect via adoptCredentials →
+clearAuthExpired → re-evaluate); 1000/1011/transport drops retry after 10 s
+while still signed in + gated; manual disconnect never retried.
+`BeaconApp.kt` — @Inject anchor (self-starting, like SessionStore).
+`SurfaceViewModel.tetherGate` carries features.tether. B16 scope: feed live +
+present ONLY — serving http-open/ws-open/stdio-open stream frames FROM the
+phone is machine work (B17+); unsolicited request frames are log-only (the
+caller times out — documented, not a crash).

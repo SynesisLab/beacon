@@ -189,6 +189,7 @@ private fun BeaconNavHost(
                 tasksGate = gateUi.tasksGate,
                 automationsGate = gateUi.automationsGate,
                 calendarGate = gateUi.calendarGate,
+                teamsGate = gateUi.teamsGate,
                 userName = snapshot.userName,
                 userEmail = snapshot.signedInEmail,
                 userRole = snapshot.userRole,
@@ -205,6 +206,7 @@ private fun BeaconNavHost(
                     "surface/tasks" -> "tasks"
                     "surface/automations" -> "automations"
                     "surface/calendar" -> "calendar"
+                    "surface/teams" -> "teams"
                     else -> "chats"
                 },
             )
@@ -829,6 +831,33 @@ private fun SurfaceRoute(
                     onRsvp = calVm::rsvp,
                     onOpen = calVm::open,
                     onClose = calVm::close,
+                ),
+            )
+        }
+        "teams" -> {
+            // B6 teams surface (teams.enable gate — main.py:2531; the router
+            // itself 404s when the gate is off, routers/teams.py:37-40). Own
+            // VM: teams + members are separate lists and the drawer loader
+            // has no teams slot.
+            val teamsVm: dev.beacon.feature.surfaces.TeamsViewModel = hiltViewModel()
+            val teamsUi = teamsVm.state.collectAsStateWithLifecycle().value
+            androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+                teamsVm.refresh()
+                onPauseOrDispose { }
+            }
+            dev.beacon.feature.surfaces.TeamsScreen(
+                ui = teamsUi,
+                actions = dev.beacon.feature.surfaces.TeamsActions(
+                    onBack = onBack,
+                    onOpen = teamsVm::open,
+                    onClose = teamsVm::close,
+                    onCreate = teamsVm::create,
+                    onAddMembers = teamsVm::addMembers,
+                    onSearchMembers = teamsVm::searchMembers,
+                    onCloseSearch = teamsVm::closeSearch,
+                    onRemoveMember = teamsVm::removeMember,
+                    onSetRole = teamsVm::setRole,
+                    onJoin = teamsVm::join,
                 ),
             )
         }

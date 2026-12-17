@@ -61,6 +61,8 @@ data class SidebarState(
     val automationsGate: Boolean = false,
     /** calendar.enable gate for the Calendar nav row (hidden when false). */
     val calendarGate: Boolean = false,
+    /** teams.enable gate for the Teams nav row (hidden when false). */
+    val teamsGate: Boolean = false,
     val userName: String? = null,
     val userEmail: String? = null,
     val userRole: String? = null,
@@ -167,6 +169,9 @@ fun BeaconSidebar(
         }
         if (state.calendarGate && "calendar" !in state.hiddenRows) {
             SidebarRow("calendar", "▦", "Calendar", state.activeRow == "calendar", actions.goto)
+        }
+        if (state.teamsGate && "teams" !in state.hiddenRows) {
+            SidebarRow("teams", "⊞", "Teams", state.activeRow == "teams", actions.goto)
         }
         // Settings has NO nav row — it opens from the bottom identity bar.
         // ── CHATS (mirrors the home list) ─────────────────────────────────

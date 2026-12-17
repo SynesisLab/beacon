@@ -491,3 +491,34 @@ matches `sessionUser().id`; the virtual Scheduled Tasks row filters like any
 other calendar). Sidebar/rail rows are gated by `features.enable_calendar`
 (hidden when false); the route is `surface/calendar` and refreshes on resume
 like the other drawer surfaces.
+
+## Teams surface (2026-12-17, gap-analysis Phase 4 B6)
+
+Wire proof verified against the open-webui clone (v0.14.0 line) at
+/home/deck/open-webui; every Beacon delta below cites these lines.
+
+| Item | Evidence | file:line |
+| --- | --- | --- |
+| Mount + gate | teams router mounted at `/api/v1/teams`; EVERY route behind `check_teams_enabled` → **404** (NOT 403) unless `teams.enable` (config default FALSE — unlike calendar/automations); non-admins additionally need the `features.teams` permission to CREATE (default False) → 401 UNAUTHORIZED | main.py:827; routers/teams.py:37-40, :91, :101; config.py:2150, :2003 |
+| Client flag | `features.enable_teams` | main.py:2531 |
+| List | `GET /api/v1/teams/?archived=` → a BARE `list[TeamResponse]`; TeamResponse = TeamModel + `member_count` + `role` where role is the CALLER's role — 'owner' also when they own an ancestor team, null when not a member | routers/teams.py:84-89; models/teams.py:202-205 |
+| Joinable | `GET /api/v1/teams/joinable` → BARE list of public teams the caller may join | routers/teams.py:117-120 |
+| Members | `GET /id/{id}/members?query=&page=` → the ONLY wrapped response `{items,total}` of {id,name,email,role} (TeamMemberListResponse) | routers/teams.py:135-142; models/teams.py:214-223 |
+| TIMESTAMP NOTE | created_at/updated_at are epoch SECONDS (`int(time.time())`) — NOT the ns unit of automations/calendar; `epochToMillis` normalizes by magnitude | models/teams.py:344, :560, :629 |
+| Create | `POST /create` — TeamForm{name*, identifier?, description?, parent_id?, is_private? (default True), permissions?, data?, meta?}; identifier pattern `[A-Z][A-Z0-9_]{1,9}`; 401 unless the caller holds the create permission | models/teams.py:147-148, :151-199; routers/teams.py:91-111 |
+| Update | `POST /id/{id}/update` — TeamForm FIELDS-SET (`model_fields_set` — only sent fields apply); a non-owner may send ONLY the permission openings owners expose (manage_team/manage_pins/manage_members → 401 otherwise) | routers/teams.py:196-227; models/teams.py:625-635 |
+| Members add | `POST /id/{id}/members/add` — UserIdsForm{user_ids: []} → TeamResponse; invited rows never count until joined (JOINED filter) | routers/teams.py:76-77, :238-251; models/teams.py:123 |
+| Members remove | `POST /id/{id}/members/remove` — UserIdsForm → **Optional[TeamResponse]** — a BARE `null` body is legitimate (FastAPI Optional); a member may remove THEMSELVES (leave) without manage_members, owners remove owners | routers/teams.py:264-289, :273-276 |
+| Roles | `POST /id/{id}/members/role` — MemberRoleForm{user_ids*, role: member\|owner} → TeamResponse; owner-only | routers/teams.py:80-81, :291-313 |
+| Join | `POST /id/{id}/join` — NO body; anyone who can see a public team joins it | routers/teams.py:253-262 |
+| Member picking | `GET /api/v1/users/search?query=&page=` — EVERY verified user (the admin-only `GET /api/v1/users?query=` is NOT usable by owners) → `{users,total}` of UserInfoResponse {id,name,email,role} | routers/users.py:170-195, :88-96; models/users.py:327-337, :351-353 |
+
+Beacon deltas: `core/api/TeamsApis.kt` (teams/archived, joinable, members,
+create, update, members add/remove/role, join, searchUsers; the remove decode
+maps a bare `null` body to null instead of trusting a serializer);
+`feature/surfaces/TeamsScreen.kt` (own `TeamsViewModel`; team list + Joinable
+section with a Join button; full-screen detail overlay — member rows with
+role labels, owner-only Promote/Demote + Remove, Leave on the caller's own
+row; add-member picker rides `/users/search`). Sidebar/rail rows are gated by
+`features.enable_teams` (hidden when false); the route is `surface/teams` and
+refreshes on resume like the other drawer surfaces.

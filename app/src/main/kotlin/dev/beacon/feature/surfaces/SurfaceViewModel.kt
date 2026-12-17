@@ -68,6 +68,8 @@ data class LoaderState(
     val automationsGate: Boolean = false,
     /** calendar.enable (main.py:2535) — gates the Calendar row + route. */
     val calendarGate: Boolean = false,
+    /** teams.enable (main.py:2531) — gates the Teams row + route. */
+    val teamsGate: Boolean = false,
 )
 
 @Singleton
@@ -118,6 +120,7 @@ class WorkspaceApisLoader @Inject constructor(
                         tasksGate = features?.enable_tasks == true,
                         automationsGate = features?.enable_automations == true,
                         calendarGate = features?.enable_calendar == true,
+                        teamsGate = features?.enable_teams == true,
                     )
                 } catch (_: Exception) {
                 }

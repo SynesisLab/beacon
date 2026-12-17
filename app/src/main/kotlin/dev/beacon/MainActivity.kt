@@ -208,6 +208,7 @@ private fun BeaconNavHost(
                     "surface/calendar" -> "calendar"
                     "surface/teams" -> "teams"
                     "surface/skills" -> "skills"
+                    "surface/activity" -> "activity"
                     else -> "chats"
                 },
             )
@@ -859,6 +860,23 @@ private fun SurfaceRoute(
                     onRemoveMember = teamsVm::removeMember,
                     onSetRole = teamsVm::setRole,
                     onJoin = teamsVm::join,
+                ),
+            )
+        }
+        "activity" -> {
+            // B2 activity feed: NO config gate — the router is always mounted
+            // (main.py:807). Read-only surface; own VM.
+            val activityVm: dev.beacon.feature.surfaces.ActivityViewModel = hiltViewModel()
+            val activityUi = activityVm.state.collectAsStateWithLifecycle().value
+            androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+                activityVm.refresh()
+                onPauseOrDispose { }
+            }
+            dev.beacon.feature.surfaces.ActivityScreen(
+                ui = activityUi,
+                actions = dev.beacon.feature.surfaces.ActivityActions(
+                    onBack = onBack,
+                    onSetKind = activityVm::setKind,
                 ),
             )
         }

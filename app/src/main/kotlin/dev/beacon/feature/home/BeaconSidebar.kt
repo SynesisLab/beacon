@@ -173,6 +173,11 @@ fun BeaconSidebar(
         if (state.teamsGate && "teams" !in state.hiddenRows) {
             SidebarRow("teams", "⊞", "Teams", state.activeRow == "teams", actions.goto)
         }
+        // B2 activity feed: NO config gate — the router is always mounted
+        // (main.py:807); only the user's visibility toggle hides it.
+        if ("activity" !in state.hiddenRows) {
+            SidebarRow("activity", "◔", "Activity", state.activeRow == "activity", actions.goto)
+        }
         // Settings has NO nav row — it opens from the bottom identity bar.
         // ── CHATS (mirrors the home list) ─────────────────────────────────
         Row(

@@ -189,6 +189,7 @@ fun SettingsScreen(
                 "automations" to "Automations",
                 "calendar" to "Calendar",
                 "teams" to "Teams",
+                "activity" to "Activity",
                 // "settings" is not toggleable — the nav row never hides
                 // (Settings opens from the identity bar above the list).
             ).forEach { (key, label) ->

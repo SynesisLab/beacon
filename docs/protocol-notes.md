@@ -552,3 +552,28 @@ screen shows a "Skills" section gated by the PER-USER permission —
 `SessionUser.permissions.workspace.skills` (auths.py:256), same rule as the
 web (Workspace.svelte:56); the route is `surface/skills` and refreshes on
 resume like the other surfaces.
+
+## Activity feed (2026-12-17, gap-analysis Phase 6 B2)
+
+Wire proof verified against the open-webui clone (v0.14.0 line) at
+/home/deck/open-webui; every Beacon delta below cites these lines.
+
+| Item | Evidence | file:line |
+| --- | --- | --- |
+| Mount + gate | activity router mounted at `/api/v1/activity` with NO config gate — always available to any verified user | main.py:807; routers/activity.py:52 (`get_verified_user`) |
+| Read | `GET /?limit=&show=&actor=&sort=` → `{items, more_waiting}` (NOT wrapped in `{data}`); `limit` 1..50 (server-default 5); `show` a KINDS key; `actor` me/people/agents; `sort=last_activity` collapses one row per object | routers/activity.py:51-56, :585; :117-128 (`latest`/limit path) |
+| Item shape | `{id: "<type>:<object_id>:<ts>:<actor_id>", type: "<kind>.<verb>", created_at, actor{type,id,name?}, object{type,id,title?,number?}, target (nullable), data{}, count}`; consecutive identical (type,actor,object) runs COLLAPSE into one row with `count > 1` | routers/activity.py:34-45, :565-571 |
+| Actor names | user actor dicts start BARE (`{type,id}`) — names are filled at the END of the request by joining the users table; a resolved miss leaves `name` empty. Model actors carry `name` inline | routers/activity.py:47-48, :132-133, :575-578 |
+| Verb set | exactly 20 quoted literals (grepped): chat.created/replied/working/waiting/failed/wrote/shared, automation.ran/failed, task.created/updated, channel.posted/added/pinned, comment.created, note.created, calendar.scheduled/answered, knowledge.created/file_added, team.added | routers/activity.py:191-199, :262-263, :280-531 |
+| KINDS | show keys → type prefixes: chats/automations/tasks/channels/comments/notes/calendar/knowledge/workspace/teams; a row is kept when `show is None` or its prefix matches | routers/activity.py:17-28, :544-547 |
+| TIMESTAMP NOTE | units are MIXED: comments/messages/notes/calendar events and runs are NANoseconds; chats/tasks/channels/teams/knowledge/workspace are seconds — the `// NS` divisions confirm the intent; `epochToMillis` normalizes by magnitude | routers/activity.py:30-31, :449, :459, :474 |
+
+Beacon deltas: `core/api/ActivityApis.kt` (list with limit/show/actor/sort
+filters; timestamps kept RAW — the mixed units are the server's, not a
+decode bug). `feature/surfaces/ActivityScreen.kt` (own `ActivityViewModel`;
+read-only feed; kind filter chips mirror the KINDS keys; verb/actor/object/
+count labels are pure rules with a capitalized-tail fallback so schema
+velocity renders instead of crashing). NO config gate — the row is always
+visible, only the user's Settings→Sidebar toggle hides it (same rule as the
+Chats row). The route is `surface/activity` and refreshes on resume like the
+other surfaces.

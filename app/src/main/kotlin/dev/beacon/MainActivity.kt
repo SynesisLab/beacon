@@ -188,6 +188,7 @@ private fun BeaconNavHost(
                 channelsGate = gateUi.channelsGate,
                 tasksGate = gateUi.tasksGate,
                 automationsGate = gateUi.automationsGate,
+                calendarGate = gateUi.calendarGate,
                 userName = snapshot.userName,
                 userEmail = snapshot.signedInEmail,
                 userRole = snapshot.userRole,
@@ -203,6 +204,7 @@ private fun BeaconNavHost(
                     "surface/channels" -> "channels"
                     "surface/tasks" -> "tasks"
                     "surface/automations" -> "automations"
+                    "surface/calendar" -> "calendar"
                     else -> "chats"
                 },
             )
@@ -798,6 +800,35 @@ private fun SurfaceRoute(
                     onOpen = autoVm::open,
                     onClose = autoVm::close,
                     onLoadMore = autoVm::loadMore,
+                ),
+            )
+        }
+        "calendar" -> {
+            // B5 calendar surface (calendar.enable gate — main.py:2535).
+            // Own VM: the month agenda is a bare list on the wire (no paging)
+            // and the drawer loader has no calendar slot.
+            val calVm: dev.beacon.feature.surfaces.CalendarViewModel = hiltViewModel()
+            val calUi = calVm.state.collectAsStateWithLifecycle().value
+            androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+                calVm.refresh()
+                onPauseOrDispose { }
+            }
+            dev.beacon.feature.surfaces.CalendarScreen(
+                ui = calUi,
+                actions = dev.beacon.feature.surfaces.CalendarActions(
+                    onBack = onBack,
+                    onPrevMonth = calVm::prevMonth,
+                    onNextMonth = calVm::nextMonth,
+                    onSelectCalendar = calVm::selectCalendar,
+                    onSearch = calVm::search,
+                    onClearSearch = calVm::clearSearch,
+                    onCreateEvent = calVm::createEvent,
+                    onCreateCalendar = calVm::createCalendar,
+                    onSaveEvent = calVm::saveEvent,
+                    onDeleteEvent = calVm::deleteEvent,
+                    onRsvp = calVm::rsvp,
+                    onOpen = calVm::open,
+                    onClose = calVm::close,
                 ),
             )
         }

@@ -457,3 +457,37 @@ the model picker rides `OwuiApi.models()` → `/api/v1/models/list`). Sidebar/ra
 rows + the Settings toggle are gated by `features.enable_automations` (hidden
 when false); the route is `surface/automations` and refreshes on resume like the
 other drawer surfaces.
+
+## Calendar surface (2026-12-17, gap-analysis Phase 4 B5)
+
+Wire proof verified against the open-webui clone (v0.14.0 line) at
+/home/deck/open-webui; every Beacon delta below cites these lines.
+
+| Item | Evidence | file:line |
+| --- | --- | --- |
+| Mount + gate | calendars router mounted at `/api/v1/calendars`; EVERY route behind `check_calendar_permission` → 403 `UNAUTHORIZED` unless `calendar.enable` (config default TRUE); non-admin users additionally need the `features.calendar` permission (default True) | main.py:837; routers/calendar.py:63-75; config.py:2160, :2017 |
+| Sub-feature gates | `calendar.subscriptions.enable` / `calendar.publishing.enable` / `calendar.caldav.enable` (all config default TRUE) gate subscribe/publish/CalDAV routes via `_check_calendar_feature`; the surface does not expose them yet | main.py:2417-2419; routers/calendar.py:131-139, :238, :299, :318, :766-800; config.py:2161-2163 |
+| Client flags | `features.enable_calendar` + `enable_calendar_subscriptions` / `enable_calendar_publishing` / `enable_calendar_caldav` | main.py:2535-2538 |
+| List | `GET /api/v1/calendars/` → a BARE `list[CalendarAccessResponse]` (CalendarModel + `user` owner + `write_access`); includes a VIRTUAL system row `{id: "__scheduled_tasks__", name: "Scheduled Tasks", is_system: true}` when automations exist — clients must tolerate `is_system` rows and never offer delete on them | routers/calendar.py:163-204, :60, :186-199; models/calendar.py:248-251 |
+| TIMESTAMP TRAP | created_at/updated_at (calendars) and start_at/end_at/created_at/updated_at (events) are epoch NANOSECONDS (`int(time.time_ns())`) — same magnitude rule as automations; the API layer keeps them raw, `epochToMillis` normalizes | models/calendar.py:291, :508, :838 |
+| Events (range) | `GET /events?start=&end=[&calendar_ids=a,b]` → a BARE list; start/end are ISO-8601 LOCAL datetime strings (e.g. `2026-04-01T00:00:00`, NOT epoch — 400 otherwise); the server expands stored RRULEs AND synthesizes virtual events from automation runs (id `run_{id}`, calendar_id `__scheduled_tasks__`, meta {automation_id, run_id, chat_id, status}) | routers/calendar.py:352-511, :370-377, :480-507 |
+| Events (search) | `GET /events/search?query=&skip=&limit=` → the ONLY wrapped response `{items,total}` (CalendarEventListResponse, limit default 30) | routers/calendar.py:538-547; models/calendar.py:256-258 |
+| Event row | CalendarEventUserResponse: id, calendar_id, user_id, title, description?, start_at, end_at?, all_day, rrule?, color?, location?, data?, meta?, is_cancelled, attendees[], created_at, updated_at + `user`; attendee row {id, event_id, user_id, status ∈ accepted/declined/tentative/pending} | models/calendar.py:124-158, :253-255 |
+| Create | `POST /events/create` — CalendarEventForm{calendar_id*, title*, start_at*, description?, end_at?, all_day?, rrule?, color?, location?, data?, meta?, attendees?}; invalid rrule → 422 | models/calendar.py:209-221; routers/calendar.py:516-536 |
+| Update | `POST /events/{id}/update` — FIELDS-SET: `exclude_unset` applies ONLY present fields; data/meta MERGE (not replace); attendees present → REPLACE the list — untouched keys must be ABSENT from the body | routers/calendar.py:562-597; models/calendar.py:805-871 |
+| Delete | `DELETE /events/{id}/delete` → `{"status": true}` — decode the body, never trust the 200 alone | routers/calendar.py:599-623 |
+| RSVP | `POST /events/{id}/rsvp` — RSVPForm{status: accepted/declined/tentative/pending} → `{"status": true, "rsvp": status}`; 404 when the caller is not an attendee | routers/calendar.py:625-649; models/calendar.py:240-241 |
+
+Beacon deltas: `core/api/CalendarApis.kt` (calendars/events/search/
+createEvent/updateEvent/deleteEvent/rsvp; events + search ride
+URLEncoder-encoded query strings — the TasksApis pattern; delete decodes the
+`{"status"}` boolean instead of trusting the 200 status);
+`feature/surfaces/CalendarScreen.kt` (own `CalendarViewModel`; month cursor
+`monthIndex = year*12 + (month-1)` → ISO local month range for the wire;
+day-grouped agenda; full-screen event editor overlay — material3 1.4.0 has no
+Dialog; the editor sends ONLY owned fields because the update is fields-set
+with data/meta merge; RSVP controls appear only when the caller's attendee row
+matches `sessionUser().id`; the virtual Scheduled Tasks row filters like any
+other calendar). Sidebar/rail rows are gated by `features.enable_calendar`
+(hidden when false); the route is `surface/calendar` and refreshes on resume
+like the other drawer surfaces.

@@ -14,7 +14,7 @@ data flow behind it. Read alongside `CLAUDE.md` (OWUI feature audit) and
 | `chat/{chatId}` | open chat (branch = current leaf) | `feature/chat/ChatScreen.kt` |
 | `settings` | account, appearance, sign-out, Advanced row | `feature/settings/SettingsScreen.kt` + `SettingsViewModel.kt` |
 | `settings/headers` | custom HTTP headers editor (ADR-0012) | `feature/settings/HeadersEditorScreen.kt` + `HeadersViewModel.kt` |
-| `surface/{key}` | key = `notes` / `memories` / `channels` / `files` / `workspace` / `tasks` (gated, B3) / `automations` (gated, B4) | `feature/surfaces/*` (dispatch in `MainActivity.SurfaceRoute`) |
+| `surface/{key}` | key = `notes` / `memories` / `channels` / `files` / `workspace` / `tasks` (gated, B3) / `automations` (gated, B4) / `calendar` (gated, B5) | `feature/surfaces/*` (dispatch in `MainActivity.SurfaceRoute`) |
 | `folder/{id}/{name}/chats` | chats inside a folder | `feature/surfaces/FolderChatsScreen.kt` |
 | `archived` | archived chats browser (0.3): paged lite list + unarchive | `feature/surfaces/SurfaceWriteScreens.kt` (`ArchivedChatsScreen`) |
 | `note/{id}`, `note/new` | note editor (read/merge update) | `feature/surfaces/SurfaceWriteScreens.kt` |
@@ -130,6 +130,7 @@ features flags (ui.* / channels / memories) — hide, don't crash.
 | Workspace | `GET /api/v1/prompts/`, `/tools/`, `/knowledge/` (read-only today; tool-servers listing) | — (model editor = M4+ view-only first) |
 | Tasks (gated) | `GET /api/v1/tasks/?page=N` (50/page, `has_more`), `GET /api/v1/tasks/assignees?folder_id=` | `POST /create`, `POST /id/{id}/update` (fields-set — only edited fields), `DELETE /id/{id}/delete`, tag `POST`/`DELETE /id/{id}/tags` (DELETE carries a body) — `TasksApis` + `TasksScreen` (own VM; proofs: protocol-notes §Tasks) |
 | Automations (gated) | `GET /api/v1/automations/list?page=N` (30/page, BARE `{items,total}` — no `has_more`, derived; ns timestamps) | `POST /create`, `POST /{id}/update` (FULL REPLACE — echo meta/is_active/expires_at/folder_id), `POST /{id}/toggle` + `POST /{id}/run` (empty bodies), `DELETE /{id}/delete` (bare boolean body) — `AutomationsApis` + `AutomationsScreen` (own VM; proofs: protocol-notes §Automations) |
+| Calendar (gated) | `GET /api/v1/calendars/` (BARE list incl. the virtual `__scheduled_tasks__` system row; ns timestamps), `GET /events?start=&end=` (BARE list, ISO-8601 LOCAL strings), `GET /events/search` (the ONLY wrapped `{items,total}`) | `POST /events/create`, `POST /events/{id}/update` (FIELDS-SET — only edited fields; data/meta merge server-side), `DELETE /events/{id}/delete` (`{"status": bool}` body), `POST /events/{id}/rsvp` — `CalendarApis` + `CalendarScreen` (own VM; proofs: protocol-notes §Calendar) |
 | Terminal/Machines | `GET /api/v1/machines/` on v0.14.0+, `GET /api/v1/terminals/` before (`MachinesApi` probes once by Content-Type, caches the winner) | `read/list/upload` via `MachinesApi` (`/{prefix}/{id}/{path}?…`, `?directory=` upload query; ALWAYS single-slash; attach id rides BOTH `machine_id` + `terminal_id`) |
 
 ## 5. Socket layer (M4-d3)

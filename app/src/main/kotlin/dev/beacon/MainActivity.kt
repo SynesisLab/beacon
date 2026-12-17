@@ -1051,6 +1051,8 @@ private fun BeaconChatSurface(
                     onOpenFile = { fileId, name, mime, terminalServer, terminalPath ->
                         dockOrNavFile(fileId, name, mime, terminalServer, terminalPath)
                     },
+                    // B1: a subagent report's "Open thread" opens that chat.
+                    onOpenChat = { chatId -> nav.navigate("chat/$chatId") },
                     onAnswerInput = vm::answerInput,
                     onCancelInput = vm::cancelInput,
                 )

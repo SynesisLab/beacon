@@ -27,6 +27,20 @@ sealed interface ChatPart {
         val result: JsonElement? = null,
     ) : ChatPart
 
+    /**
+     * A tool call whose structured agent view resolved (B1): the terminal
+     * agent's own event (provider_data — Claude Code / Codex / ACP / Pi) or
+     * OWUI's Open Terminal tool result shape (agentViews.ts port,
+     * AgentViews.kt). Replaces the generic ToolCall card when a view exists;
+     * rendered as command+exit / edit diffs / read-search-list-web-fetch /
+     * program views.
+     */
+    data class AgentCall(
+        val callId: String? = null,
+        val name: String,
+        val view: AgentView,
+    ) : ChatPart
+
     /** Frontier-UI cards / artifacts / chart embeds (§7.2) — WebView pane. */
     data class HtmlCard(
         val id: String,
@@ -71,8 +85,9 @@ sealed interface ChatPart {
     data class Compaction(val summary: String) : ChatPart
 }
 
-/** UI-only grouping: consecutive [ChatPart.Reasoning]/[ChatPart.ToolCall] = one
- *  status row (the web's ConsecutiveDetailsGroup: "Explored <names>"). */
+/** UI-only grouping: consecutive [ChatPart.Reasoning]/[ChatPart.ToolCall]/
+ *  [ChatPart.AgentCall] = one status row (the web's ConsecutiveDetailsGroup:
+ *  "Explored <names>"). */
 data class DetailRun(val parts: List<ChatPart>)
 
 internal fun detailRuns(parts: List<ChatPart>): List<Any> {
@@ -91,7 +106,7 @@ internal fun detailRuns(parts: List<ChatPart>): List<Any> {
     parts.forEach { part ->
         when (part) {
             is ChatPart.Reasoning -> run.add(part)
-            is ChatPart.ToolCall -> { run.add(part); runHasTool = true }
+            is ChatPart.ToolCall, is ChatPart.AgentCall -> { run.add(part); runHasTool = true }
             else -> { flush(); out.add(part) }
         }
     }

@@ -87,6 +87,8 @@ data class ChatActions(
     val onPrompt: (String) -> Unit = {},
     val onOpenModelPicker: () -> Unit,
     val onOpenFile: (fileId: String, name: String, mime: String, terminalServerId: String?, terminalPath: String?) -> Unit,
+    /** B1: a subagent report's "Open thread" → navigate to that chat. */
+    val onOpenChat: (String) -> Unit = {},
     val onFlickRefetch: () -> Unit = {},
     val onAppResume: () -> Unit = {},
     val onClearUpdatedPill: () -> Unit = {},
@@ -686,6 +688,7 @@ fun ChatScreen(
                         onPrompt = actions.onPrompt,
                         onSetBranch = actions.onSetBranch,
                         onDockCard = onDockCard,
+                        onOpenChat = actions.onOpenChat,
                     )
                 }
                 }
@@ -1248,6 +1251,8 @@ private fun MessageBubble(
     onSetBranch: (holderId: String, index: Int) -> Unit = { _, _ -> },
     /** v4 §2.4: ⤢ on a card docks it into the companion pane (book ≥840dp). */
     onDockCard: ((dev.beacon.core.render.ChatPart.HtmlCard) -> Unit)? = null,
+    /** B1: internal-message "Open thread" navigation. */
+    onOpenChat: (String) -> Unit = {},
 ) {
     val streaming = message.id == streamingMessageId
     // The native compaction checkpoint renders as its own row ABOVE the
@@ -1277,6 +1282,7 @@ private fun MessageBubble(
                 onPrompt = onPrompt,
                 onSetBranch = onSetBranch,
                 onDockCard = onDockCard,
+                onOpenChat = onOpenChat,
                 footerForced = footerForced,
                 onToggleFooter = onToggleFooter,
             )
@@ -1299,6 +1305,7 @@ private fun MessageBubble(
                 onPrompt = onPrompt,
                 onSetBranch = onSetBranch,
                 onDockCard = onDockCard,
+                onOpenChat = onOpenChat,
             )
     }
 }
@@ -1325,8 +1332,17 @@ private fun MessageBody(
     onPrompt: (String) -> Unit = {},
     onSetBranch: (holderId: String, index: Int) -> Unit,
     onDockCard: ((dev.beacon.core.render.ChatPart.HtmlCard) -> Unit)? = null,
+    /** B1: internal-message "Open thread" navigation. */
+    onOpenChat: (String) -> Unit = {},
 ) {
     if (message.role == "user") {
+        if (message.internalType != null) {
+            // B1 internal rows (web UserMessage.svelte:379-385): the
+            // delegation report / process report renders as a structured
+            // row — never as a user bubble.
+            InternalMessageRow(message = message, onOpenChat = onOpenChat)
+            return
+        }
         // Right-hugging warm pill (user request 2026-11-03: sent turns belong
         // on the right, Claude parity). Tap = edit-and-resend (0.3); the text
         // stays long-press selectable.

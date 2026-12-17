@@ -98,7 +98,35 @@ data class StoredMessage(
     /** Stored follow-up prompts (middleware.py:3646 writes followUps onto the
      *  message; the web renders them under the last assistant turn). */
     val followUps: List<String>? = null,
+    /** Free-form per-message meta. Internal messages carry
+     *  `{internal: true, type, ...}` (subagents.py:534 insert_internal_message);
+     *  the app reads the delegation-report subset via [internalMeta]. */
+    val meta: Map<String, kotlinx.serialization.json.JsonElement> = emptyMap(),
 )
+
+/**
+ * The wire `meta` subset the app renders (B1 internal rows): web
+ * isInternalMessage (utils/index.ts:1496) gates on `meta.internal === true`
+ * and `meta.type` ∈ {subagent, timer, process, message}. subagents.py:534
+ * writes `{internal: True, type, delegation_id, subagent_chat_id}` (async
+ * reports) / `{internal: True, type: 'process', process_id}` (background
+ * commands); send_message writes type 'message'. Tolerant: a non-boolean
+ * internal flag reads as false.
+ */
+internal val StoredMessage.internalMeta: Map<String, String>
+    get() {
+        val internal = meta["internal"]
+        if (internal == null || internal != kotlinx.serialization.json.JsonPrimitive(true)) return emptyMap()
+        return buildMap {
+            put("internal", "true")
+            for (key in listOf("type", "delegation_id", "subagent_chat_id", "process_id")) {
+                val value = meta[key]
+                if (value != null && value != kotlinx.serialization.json.JsonNull) {
+                    put(key, (value as? kotlinx.serialization.json.JsonPrimitive)?.content ?: value.toString())
+                }
+            }
+        }
+    }
 
 /** POST /api/v1/chats/new — ChatForm {chat, variables?, folder_id?} (chats.py:303-306). */
 @Serializable

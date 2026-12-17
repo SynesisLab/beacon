@@ -2,6 +2,7 @@ package dev.beacon.feature.chat
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +31,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import okhttp3.OkHttpClient
 
@@ -102,6 +109,7 @@ private fun RenderPart(
                 instanceUrl = host.instanceUrl,
             )
         is dev.beacon.core.render.ChatPart.ToolCall -> ToolCallCard(part)
+        is dev.beacon.core.render.ChatPart.AgentCall -> AgentCallCard(part)
         is dev.beacon.core.render.ChatPart.Citations -> CitationsPill(part)
         is dev.beacon.core.render.ChatPart.FollowUps -> FollowUpRow(part, host.onFollowUp)
         is dev.beacon.core.render.ChatPart.HtmlCard ->
@@ -180,9 +188,36 @@ private fun DetailGroupRow(
     var open by rememberSaveable { mutableStateOf(false) }
 
     val summary = remember(group) {
+        val parts = mutableListOf<String>()
+        // B1: agent views read as what they did ("Ran 2 commands, Edited 1
+        // file", ConsecutiveDetailsGroup.svelte:157-267); views resolve only
+        // when the output attached, so none count as running here.
+        val views = group.filterIsInstance<dev.beacon.core.render.ChatPart.AgentCall>().map { it.view }
+        if (views.isNotEmpty()) {
+            val commands = views.count { it is dev.beacon.core.render.AgentView.Command }
+            val edited = views.filterIsInstance<dev.beacon.core.render.AgentView.Edit>()
+                .flatMap { it.files.map { file -> file.path } }.distinct().size
+            val read = views.filterIsInstance<dev.beacon.core.render.AgentView.Read>()
+                .flatMap { it.paths }.distinct().size
+            val searches = views.count { it is dev.beacon.core.render.AgentView.Search }
+            val listed = views.count { it is dev.beacon.core.render.AgentView.ListDir }
+            val webSearches = views.count { it is dev.beacon.core.render.AgentView.Web }
+            val fetched = views.count { it is dev.beacon.core.render.AgentView.Fetch }
+            val programs = views.count { it is dev.beacon.core.render.AgentView.Program }
+            if (commands > 0) parts.add(if (commands == 1) "Ran 1 command" else "Ran $commands commands")
+            if (edited > 0) parts.add(if (edited == 1) "Edited 1 file" else "Edited $edited files")
+            if (read > 0) parts.add(if (read == 1) "Read 1 file" else "Read $read files")
+            if (searches > 0) parts.add(if (searches == 1) "Searched code" else "Searched code $searches times")
+            if (listed > 0) parts.add(if (listed == 1) "Listed 1 directory" else "Listed $listed directories")
+            if (webSearches > 0) parts.add(if (webSearches == 1) "Searched the web" else "Searched the web $webSearches times")
+            if (fetched > 0) parts.add(if (fetched == 1) "Fetched 1 page" else "Fetched $fetched pages")
+            if (programs > 0) parts.add(if (programs == 1) "Ran 1 program" else "Ran $programs programs")
+        }
+        // Other tools are counted by name.
         val counts = LinkedHashMap<String, Int>()
         calls.forEach { counts[it.name] = (counts[it.name] ?: 0) + 1 }
-        counts.entries.joinToString(", ") { (name, n) -> if (n > 1) "$n× $name" else name }
+        counts.entries.forEach { (name, n) -> parts.add(if (n > 1) "$n× $name" else name) }
+        parts.joinToString(", ")
     }
 
     Row(
@@ -397,6 +432,265 @@ private fun ToolCallCard(part: dev.beacon.core.render.ChatPart.ToolCall) {
                     }
                 }
             }
+        }
+    }
+}
+
+/** RESULT_PREVIEW_LIMIT (ToolCallDisplay.svelte:53): outputs beyond this fold
+ *  behind a "Show all" button. */
+private const val RESULT_PREVIEW_LIMIT = 10000
+
+/**
+ * B1 agent call card — the view half of ToolCallDisplay.svelte. The header
+ * reads what the tool did ("Ran npm test", "Edited main.kt" with the +N/−M
+ * line counts); the body draws the terminal block / diff / output per kind.
+ * AgentCall parts only exist once the output attached, so they always read
+ * done. A program keeps its builtin label (covers a failed run too).
+ */
+@Composable
+private fun AgentCallCard(part: dev.beacon.core.render.ChatPart.AgentCall) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    var expandedResult by rememberSaveable { mutableStateOf(false) }
+    val view = part.view
+    val toolName = dev.beacon.core.render.agentViewName(view)
+    val dark = isSystemInDarkTheme()
+    val additionsColor = if (dark) Color(0xFF4ADE80) else Color(0xFF16A34A) // green-400/600
+    val deletionsColor = if (dark) Color(0xFFF87171) else Color(0xFFEF4444) // red-400/500
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(10.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        open = !open
+                        // The web collapses the result expansion with the card.
+                        if (!open) expandedResult = false
+                    },
+            ) {
+                Icon(
+                    Icons.Outlined.CheckCircle,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(15.dp),
+                )
+                Text(
+                    agentCallLabel(view, toolName, part.name),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                // An edit's line counts right after the label (editStats,
+                // ToolCallDisplay.svelte:220-227).
+                if (view is dev.beacon.core.render.AgentView.Edit) {
+                    val stats = view.files.map { dev.beacon.core.render.diffStats(it.diff) }
+                    val additions = stats.sumOf { it.additions }
+                    val deletions = stats.sumOf { it.deletions }
+                    if (additions > 0) {
+                        Text(
+                            "+$additions",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = additionsColor,
+                        )
+                    }
+                    if (deletions > 0) {
+                        Text(
+                            "−$deletions",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = deletionsColor,
+                        )
+                    }
+                }
+                Icon(
+                    if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            AnimatedVisibility(open) {
+                AgentCallBody(view, expandedResult) { expandedResult = true }
+            }
+        }
+    }
+}
+
+/** viewText parity (ToolCallDisplay.svelte:160-200): the verb + the view's
+ *  own name (agentViewName). Program keeps its builtin label. */
+private fun agentCallLabel(
+    view: dev.beacon.core.render.AgentView,
+    toolName: String,
+    name: String,
+): String = when (view) {
+    is dev.beacon.core.render.AgentView.Command -> "Ran $toolName"
+    is dev.beacon.core.render.AgentView.Edit -> "Edited $toolName"
+    is dev.beacon.core.render.AgentView.Read -> "Read $toolName"
+    is dev.beacon.core.render.AgentView.Search -> "Searched for $toolName"
+    is dev.beacon.core.render.AgentView.ListDir -> "Listed $toolName"
+    is dev.beacon.core.render.AgentView.Web -> "Searched the web for $toolName"
+    is dev.beacon.core.render.AgentView.Fetch -> "Fetched $toolName"
+    is dev.beacon.core.render.AgentView.Program -> if (name == "run_program") "Ran program" else name
+}
+
+/** The expanded body: diffs for edits, terminal blocks / outputs otherwise. */
+@Composable
+private fun AgentCallBody(
+    view: dev.beacon.core.render.AgentView,
+    expandedResult: Boolean,
+    onExpand: () -> Unit,
+) {
+    val dark = isSystemInDarkTheme()
+    val additionsColor = if (dark) Color(0xFF4ADE80) else Color(0xFF16A34A)
+    val deletionsColor = if (dark) Color(0xFFF87171) else Color(0xFFEF4444)
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.padding(top = 6.dp),
+    ) {
+        when (view) {
+            is dev.beacon.core.render.AgentView.Edit -> {
+                view.files.forEach { file ->
+                    val stats = dev.beacon.core.render.diffStats(file.diff)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            file.path,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (stats.additions > 0) {
+                            Text("+${stats.additions}", style = MaterialTheme.typography.labelSmall, color = additionsColor)
+                        }
+                        if (stats.deletions > 0) {
+                            Text("−${stats.deletions}", style = MaterialTheme.typography.labelSmall, color = deletionsColor)
+                        }
+                    }
+                    if (file.diff.isNotEmpty()) {
+                        DiffBlock(
+                            diff = file.diff,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 320.dp)
+                                .verticalScroll(rememberScrollState()),
+                        )
+                    }
+                }
+            }
+
+            is dev.beacon.core.render.AgentView.Program -> {
+                // The code, then what it printed/returned, then the error.
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        view.code,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .padding(8.dp)
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState()),
+                    )
+                }
+                OutputText(
+                    text = dev.beacon.core.render.agentViewOutput(view),
+                    expanded = expandedResult,
+                    onExpand = onExpand,
+                )
+                if (view.error.isNotEmpty()) {
+                    Text(
+                        view.error,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        ),
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            else -> {
+                // A command reads as a terminal line: muted "$ " + the command,
+                // then the output (ToolCallDisplay.svelte:404-412).
+                if (view is dev.beacon.core.render.AgentView.Command) {
+                    Text(
+                        buildAnnotatedStringCommand(view.command),
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                OutputText(
+                    text = dev.beacon.core.render.agentViewOutput(view),
+                    expanded = expandedResult,
+                    onExpand = onExpand,
+                )
+                if (view is dev.beacon.core.render.AgentView.Command &&
+                    view.exitCode != null && view.exitCode != 0
+                ) {
+                    Text(
+                        "Exit code ${view.exitCode}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** "$ command" — the prompt glyph stays muted, the command reads as typed. */
+private fun buildAnnotatedStringCommand(command: String): AnnotatedString = buildAnnotatedString {
+    withStyle(SpanStyle(color = Color.Gray)) { append("$ ") }
+    append(command)
+}
+
+/** The output pre: monospace, capped at 320dp, past RESULT_PREVIEW_LIMIT it
+ *  folds behind a "Show all (N characters)" button (ToolCallDisplay parity). */
+@Composable
+private fun OutputText(text: String, expanded: Boolean, onExpand: () -> Unit) {
+    if (text.isEmpty()) return
+    val truncated = text.length > RESULT_PREVIEW_LIMIT && !expanded
+    val shown = if (truncated) text.substring(0, RESULT_PREVIEW_LIMIT) else text
+    Column(Modifier.fillMaxWidth()) {
+        Text(
+            shown,
+            style = MaterialTheme.typography.bodySmall.copy(
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+            ),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 320.dp)
+                .verticalScroll(rememberScrollState()),
+        )
+        if (truncated) {
+            Text(
+                "Show all (${String.format(java.util.Locale.US, "%,d", text.length)} characters)",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .padding(top = 4.dp)
+                    .clickable(onClick = onExpand),
+            )
         }
     }
 }

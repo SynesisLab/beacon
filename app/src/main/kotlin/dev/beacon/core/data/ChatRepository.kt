@@ -4,6 +4,7 @@ import dev.beacon.core.api.ChatsApi
 import dev.beacon.core.api.dto.ChatPayload
 import dev.beacon.core.api.dto.ChatsListRow
 import dev.beacon.core.api.dto.StoredMessage
+import dev.beacon.core.api.dto.internalMeta
 import dev.beacon.core.chat.ChatStore
 import dev.beacon.core.chat.activePathFrom
 import dev.beacon.core.data.local.BeaconDatabase
@@ -350,5 +351,8 @@ private fun StoredMessage.toEntity(chatId: String): MessageEntity = MessageEntit
         followUps?.takeIf { it.isNotEmpty() }?.let {
             put("followUps", kotlinx.serialization.json.buildJsonArray { it.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }.toString())
         }
+        // B1 internal rows (subagents.py:534): carry the delegation-report
+        // meta so ChatEngine can render the structured rows.
+        putAll(internalMeta)
     },
 )

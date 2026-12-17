@@ -79,6 +79,11 @@ class ChatEngine(
         val branchIndex: Int = 0,
         /** Render-part list (§4 contract) — the UI renders ONLY through this. */
         val parts: List<ChatPart> = emptyList(),
+        /** B1 internal message kind (web isInternalMessage, utils/index.ts:1496):
+         *  "subagent" | "process" | "timer" | "message" — the wire meta.internal
+         *  gate (subagents.py:534). Null = a user-written turn. The UI renders
+         *  these as structured rows, never as a user bubble. */
+        val internalType: String? = null,
     )
 
     data class ChatUiModel(
@@ -328,6 +333,12 @@ class ChatEngine(
             markdown = entity.content.orEmpty(),
             reasoning = reasoning,
             pending = !entity.done,
+            // B1 internal rows: the reconciler/repository carry the wire meta
+            // (subagents.py:534) into the entity; the UI gates on this.
+            internalType = entity.meta["type"]?.takeIf {
+                entity.meta["internal"] == "true" &&
+                    it in setOf("subagent", "timer", "process", "message")
+            },
         )
         return base.copy(
             parts = buildList {

@@ -335,3 +335,31 @@ validated against the available (non-hidden) model list when one has loaded.
   dismissals, and the model-name/chip caches survive sign-out and re-auth
   (user request 2026-11-11). A different-instance sign-in overwrites the URL.
 - The onboarding URL field prefills from the remembered `serverUrl`.
+
+## Agent views & internal message rows (2026-12-17, gap-analysis Phase 3 B1)
+
+Terminal agents (Codex app-server, Claude Code/Pi, ACP, Open Terminal) keep
+each tool call's own event in `provider_data`/`native`; the web turns those
+events into structured per-runner views (agentViews.ts) instead of generic
+tool chips. Beacon ports the resolver verbatim — no new endpoints.
+
+| Topic | Finding | Proof |
+| --- | --- | --- |
+| The resolver | `agentView(item, result)` reads `provider_data ?? native`; `ask_user` never gets a view; per-runner name match (Codex commandExecution/fileChange, ACP kind execute/read/search/fetch, Claude Bash/Edit/MultiEdit/Write, terminal names) | agentViews.ts:130-288 |
+| Codex | `item/started`+`item/completed` → `output.tool(..., provider_data=item)`; commandExecution rows carry command/exitCode/aggregatedOutput; fileChange rows carry per-file diffs | codex.py:164-172 |
+| Claude Code/Pi | tool_use → provider_data=block; the tool_result event REPLACES provider_data with the whole message — `tool_use_result.structuredPatch` carries the edit's hunks (only for a matching filePath) | claude_code.py:138-139, :143-153 |
+| ACP | tool_call/tool_call_update → provider_data=tool.copy(); permission requests nest the call under `params.toolCall` | acp.py:136-147; agentViews.ts:169-172 |
+| output.tool() fold | done=True appends `out_<call_id>` output and REMOVES the prior function_call_output for the same call_id | output.py:159-182 |
+| Open Terminal | no provider_data → matched by tool name + result shape (run_command/read_file/grep_search/glob_search/list_files/write_file/run_program/replace_file_content) | agentViews.ts:290-433 |
+| Diff engine | jsdiff v9 semantics: line-level Myers, context 3, maxEditLength 2000 bail-out → the edit shows without a preview | agentViews.ts:25 + diff@9.0.0 (package.json:113 pins ^9.0.0) |
+| Internal rows | `isInternalMessage` = `meta.internal === true && type ∈ {subagent,timer,process,message}`; UserMessage dispatches TimerRow/ChatMessageRow/ProcessResultRow/SubagentResultRow | utils/index.ts:1496; UserMessage.svelte:379-386 |
+| Report shapes | process: `[BACKGROUND PROCESS COMPLETE - id]` … Command/Status+Exit code (or `Status: unknown` when lost)/Log/`--- OUTPUT ---`; subagent: `[ASYNC SUBAGENT COMPLETE - id]` … Title/Original task/Context provided/Subagent chat/Status+Duration/`--- RESULT ---`; both via insert_internal_message with `meta={'internal': True, ...}` | subagents.py:610-628, :987-1023, :523-534 |
+| Group summary | agent views count by KIND ("Ran 2 commands, Read 3 files"); other tools still count by name | ConsecutiveDetailsGroup.svelte:157-267 |
+| Builtin labels | run_program → "Ran program" etc. when the model wrote none | builtinToolLabels.ts:7-30 |
+
+Beacon deltas: `ChatPart.AgentCall(callId, name, view)` (sealed AgentView
+hierarchy) replaces the generic ToolCall exactly when `agentOrTerminalView`
+fires — same call_id pairing, same detailRuns grouping; `StoredMessage.meta`
++ `RenderMessage.internalType` drive the internal rows (InternalRows.kt,
+DiffBlock.kt). No config gate: the parts exist only when the wire delivers
+them (upstream gates agent SURFACES with `enable_subagents`, not chat rows).

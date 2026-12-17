@@ -72,15 +72,26 @@ key, recovery codes) → model pick.
 ### Rendering pipeline (§4 contract)
 
 `core/render/ChatPart.kt` — sealed `ChatPart` { Markdown, Reasoning, ToolCall,
-HtmlCard(kind: Artifact/Mermaid/Chart/Embed), File, Citations, Status,
-GeneratedImage, FollowUps } + `DetailRun` grouping. Sources: streaming
-segmenter `core/render/Segmenter.kt` (markdown→parts; reasoning/code
-`<details>` lift) and stored output folds `core/render/PartBuilder.kt`
-(`function_call` / `function_call_output` + `embeds` sibling, paired outputs
-by call_id, unwrap input_text parts, pending ask_user hidden, message.embeds).
-Display: `feature/chat/PartsView.kt` (`RenderPart`, `DetailGroupRow` = web
-parity "✓ Explored …" / "Exploring …" rows), bubbles `MessageBubble`+
-`MiniMarkdown.kt`. Web display/hide rules table: protocol-notes.md (2026-11-04).
+AgentCall(callId, name, view: AgentView — Command/Read/Edit/Search/ListDir/
+Web/Fetch/Program), HtmlCard(kind: Artifact/Mermaid/Chart/Embed), File,
+Citations, Status, GeneratedImage, FollowUps } + `DetailRun` grouping.
+Sources: streaming segmenter `core/render/Segmenter.kt` (markdown→parts;
+reasoning/code `<details>` lift) and stored output folds
+`core/render/PartBuilder.kt` (`function_call` / `function_call_output` +
+`embeds` sibling, paired outputs by call_id, unwrap input_text parts,
+pending ask_user hidden, message.embeds). Agent views (B1):
+`core/render/AgentViews.kt` ports agentViews.ts — terminal-agent
+`provider_data`/`native` events resolve to structured views at the output
+attach site; the generic ToolCall is REPLACED only when a view fires.
+Internal message rows (B1): `StoredMessage.meta` + `RenderMessage.internalType`
+→ `feature/chat/InternalRows.kt` (subagent/process report rows; timer/message
+types fall back to a compact expandable row) + `feature/chat/DiffBlock.kt`
+(compact diff viewer with middle-segment emphasis). Wire proofs:
+protocol-notes.md (2026-12-17 agent views section). Display:
+`feature/chat/PartsView.kt` (`RenderPart`, `DetailGroupRow` = web parity
+"✓ Explored …" / "Exploring …" rows, agent kind-count summary), bubbles
+`MessageBubble`+`MiniMarkdown.kt`. Web display/hide rules table:
+protocol-notes.md (2026-11-04).
 
 ### Inline HTML cards (M2-2)
 

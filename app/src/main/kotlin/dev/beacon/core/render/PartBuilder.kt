@@ -3,6 +3,7 @@ package dev.beacon.core.render
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -96,6 +97,9 @@ object PartBuilder {
         json: Json,
     ): List<ChatPart> = buildList {
         val pendingCalls = HashMap<String, ChatPart.ToolCall>()
+        /** call_id → the function_call item: its provider_data/native drives
+         *  the agent-view resolution when the matching output attaches (B1). */
+        val pendingCallItems = HashMap<String, JsonObject>()
         /** call_ids already emitted as Visualization cards (their outputs must
          *  not fall through into junk tool rows). */
         val vizDone = HashSet<String>()
@@ -152,7 +156,13 @@ object PartBuilder {
                 "function_call" -> {
                     val callId = (item["call_id"] as? JsonPrimitive)?.content
                         ?: (item["id"] as? JsonPrimitive)?.content
-                    val name = (item["name"] as? JsonPrimitive)?.content ?: "tool"
+                    var name = (item["name"] as? JsonPrimitive)?.content ?: "tool"
+                    // delegate_task naming parity (structuredOutput.ts:240-249):
+                    // the delegated task's title (or task text) replaces the
+                    // tool name, capped at 60 chars.
+                    if (name == "delegate_task") {
+                        name = delegateTaskName((item["arguments"] as? JsonPrimitive)?.content)
+                    }
                     val statusText = (item["status"] as? JsonPrimitive)?.content
                     val pending = item.statusInProgress() || statusText == "pending"
                     // Web parity (structuredOutput.ts:407-413): a pending /
@@ -176,6 +186,7 @@ object PartBuilder {
                         }
                         callId?.let { vizPending.add(it) }
                     }
+                    callId?.let { pendingCallItems[it] = item }
                     add(
                         ChatPart.ToolCall(
                             callId = callId,
@@ -242,7 +253,18 @@ object PartBuilder {
                     val index = indexOfFirst { (it as? ChatPart.ToolCall)?.callId == callId }
                     if (index >= 0 && callId != null) {
                         val call = get(index) as ChatPart.ToolCall
-                        set(index, call.copy(result = result))
+                        // B1 agent views (agentViews.ts port): a terminal-agent
+                        // provider event or an Open Terminal result shape
+                        // replaces the generic card; no view → the ToolCall
+                        // row stands, unchanged.
+                        val view = pendingCallItems.remove(callId)?.let { callItem ->
+                            agentOrTerminalView(callItem, toolResultText(item["output"]))
+                        }
+                        if (view != null) {
+                            set(index, ChatPart.AgentCall(callId = callId, name = call.name, view = view))
+                        } else {
+                            set(index, call.copy(result = result))
+                        }
                     } else if (callId != null) {
                         pendingCalls[callId] = ChatPart.ToolCall(
                             callId = callId,
@@ -292,6 +314,53 @@ internal fun unwrapInputTextParts(raw: JsonElement?): JsonElement {
 
 private fun JsonObject.statusInProgress(): Boolean =
     (this["status"] as? JsonPrimitive)?.content == "in_progress"
+
+/**
+ * getToolResultText parity (structuredOutput.ts:169-178): the output parts'
+ * text joined, input_image parts filtered out. This is the result TEXT the
+ * agent-view resolution (agentOrTerminalView) reads.
+ *
+ * The web assumes an array (its `.filter` would throw on anything else);
+ * Beacon stays permissive instead — a plain string or object output IS the
+ * result text (terminal tools deliver JSON strings), so the view resolution
+ * still fires on every real shape.
+ */
+internal fun toolResultText(output: JsonElement?): String = when {
+    output == null || output == JsonNull -> ""
+    output is JsonPrimitive -> output.content
+    output is JsonArray ->
+        output.toList()
+            .filterNot { part ->
+                val type = (part as? JsonObject)?.get("type")
+                type != null && type != JsonNull && (type as? JsonPrimitive)?.content == "input_image"
+            }
+            .joinToString("") { part ->
+                val text = (part as? JsonObject)?.get("text")
+                when {
+                    text == null || text == JsonNull -> ""
+                    text is JsonPrimitive -> text.content
+                    else -> text.toString()
+                }
+            }
+    else -> output.toString()
+}
+
+/**
+ * delegate_task display name (structuredOutput.ts:240-249): the delegated
+ * task's title, else its task text, else "Sub-agent" — capped at 60 chars.
+ * Unparseable arguments fall back to "Sub-agent" (the web's catch).
+ */
+internal fun delegateTaskName(argsRaw: String?): String {
+    val args = argsRaw?.takeIf { it.isNotBlank() }
+        ?.let { runCatching { Json.parseToJsonElement(it) }.getOrNull() as? JsonObject }
+        ?: JsonObject(emptyMap())
+    val name = when {
+        jsTruthy(args["title"]) -> str(args["title"])
+        jsTruthy(args["task"]) -> str(args["task"])
+        else -> "Sub-agent"
+    }
+    return name.take(60)
+}
 
 // ── Visualization built-in tool (render_visualization) ──────────────────────
 

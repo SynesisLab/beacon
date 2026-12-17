@@ -210,7 +210,7 @@ listed here:
 | └ Chat options → Share | sheet | share endpoint → Android chooser | GET /api/v1/chats/{id}/share §3 | live |
 | └ Chat options → Export | sheet | client-built Markdown/JSON copy | §3 (client only) | live |
 | └ Chat options → Pin/Archive/Delete | sheet | chat ops | POST /{id}/pin\|archive, DELETE /{id} §3 | live |
-| dashed temp-chat bubble | chat top-right | temporary chat mode (ephemeral session, not persisted) | M5 gap §8; client-side only | M5 |
+| dashed temp-chat bubble | chat top-right | temporary chat mode — ghost icon (coral when active), `temporary` rides the completion (`ChatScreen.kt:402-410`, `ChatViewModel.kt:411`) | live |
 | **Tab bar: Chat** | bottom | chat/new | §1 BeaconTabBar | live |
 | **Tab bar: Folders** | bottom | folders = chat home | §4 folders row | live |
 | **Tab bar: Notes** | bottom | notes surface | §4 notes row | live |
@@ -486,7 +486,7 @@ keeps it, the phone doesn't pretend. All endpoint shapes still obey
 | Export Markdown/JSON | client-built | row-actions | live |
 | Export PDF/XLSX | web renderer | — | web-only |
 | Import chat JSON | POST /api/v1/chats/ import | — | web-only |
-| Temporary chat | client-ephemeral | dashed top-right bubble + "Temporary" chip | M5 |
+| Temporary chat | client-ephemeral; `temporary` flag on completions | ghost icon top-right (coral when active), exits to normal chat | live |
 | Context usage | GET {id} `context_usage` | composer rail (show-when-sent §8) | live |
 
 ### 11.3 Completions & message parts
@@ -497,13 +497,15 @@ keeps it, the phone doesn't pretend. All endpoint shapes still obey
 | Plain-JSON fallback | jsonCompletion | engine | live |
 | Post-stream hook | POST /api/chat/completed | engine (inline-filter aware) | live |
 | Stop | POST /api/tasks/chat/{chatId}/stop | composer stop square | live |
-| Feature flips (web/image/code) | defaultFeatureIds chain → payload flags | ⊕ sheet toggles | M3 (wire-ready) |
+| Feature flips (web/image/code/terminal) | defaultFeatureIds chain → payload flags; gates from `/api/config` hide unavailable rows | ⊕ sheet toggles (`AddToChatSheet` ↔ `vm::toggle*`) | live |
 | Reasoning | reasoning deltas / details lift | "Thought for 4s" collapse | live |
 | Tool calls + paired outputs | function_call(+output) + embeds, resolve | tool rows + approval dialog | live |
 | ask_user | resolve (ask) | prompt dialog | live |
 | Citations | sources blocks | `​[n]` chips, long-press source | live |
 | Follow-ups | room follow_ups | chip row under last turn | live |
 | Ratings | POST /api/v1/evaluations/feedback | 👍👎 in ⋯ turn sheet | live |
+| Context compaction | `type:context_compaction` SSE frames (utils/context_compaction.py:82-151) | `ChatPart.Compaction` status row (`OwuiStreamParser.kt:208-214`) | live |
+| Skills on completions | `skill_ids` body key (CompletionRequests.kt:56); `default_skill_ids` decoded per model (ProtocolDtos.kt:234) and merged on model pick (ChatViewModel.kt:663) | wire present; no skills management UI yet (Phase 5) | partial |
 | Regenerate / sibling branches | engine + BranchPath | `↻` + `‹n/N›` pager | live |
 | Edit message | GET/POST /messages/{messageId} | user-turn long-press → inline editor | live |
 | **Inline HTML cards — synthetics (artifact/Chart/Mermaid/KaTeX)** | CardDocument + HtmlCardPane §3 M2-2 | **borderless, full column width, content scales (SVG 100% / Chart.js responsive), no box/header, no inner scroll · tap = ⤢ fullscreen · long-press = copy source / export PNG** | live (render rule v2.1) |
@@ -569,11 +571,12 @@ adopts vs. ignores:
 | OWUI feature | Wire | Beacon v2 home | Status |
 | --- | --- | --- | --- |
 | Feature gates | GET /api/config features | rows/panes hide (§9.5) | live |
-| Server announcements | /api/config banner | top banner card | M5 |
+| Server announcements | GET /api/v1/configs/banners (routers/configs.py:505) | BannerStrip above the chat list, device-side dismiss (`ChatsHomeScreen.kt:182-184`) | live |
 | Socket rooms | wss /ws/socket.io (events:chat, events:channel, user-join) | §5 | live |
 | event_call → theme sandbox | execute / ExecuteSandbox | §3 M2-2 (bake/probe) | live |
 | Share-target / NEW_CHAT shortcut | Android intents (§9.3) | chat/new | live |
-| App lock / proxy capture / widgets | — | §8 remainder | M5 |
+| App lock | client biometric/device-credential gate (`AppLock`, TtsPlayer.kt:54; `MainActivity.kt:108-111`; Settings toggle) | gate at app open | live |
+| Proxy capture / widgets | — | §8 remainder | M5 |
 | MCP app-frame confirm dialogs | — | approval dialog family | M5+ |
 
 ### 11.8 Admin plane → deliberate web-only

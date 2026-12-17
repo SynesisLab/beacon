@@ -71,6 +71,158 @@ class ProtocolDecodeTest {
         assertEquals("default-src 'self'", config.ui?.iframe_csp)
     }
 
+    // GET /api/config v0.14.0 — the FULL authenticated features block
+    // (main.py:2495-2582) must decode with every gate readable, unknown
+    // future keys tolerated, and pre-0.14 payloads (keys absent) must yield
+    // nulls, never a crash (schema velocity — user report 2026-11-06 family).
+    @Test
+    fun config_v014FullFeatureGateSet() {
+        val config = json.decodeFromString<AppConfig>(
+            """
+            {
+              "status": true,
+              "version": "0.14.0",
+              "features": {
+                "slim": false,
+                "auth_sessions": true,
+                "tether": true,
+                "auth": true,
+                "auth_trusted_header": false,
+                "enable_signup_password_confirmation": true,
+                "enable_ldap": null,
+                "enable_signup": true,
+                "enable_login_form": true,
+                "enable_websocket": true,
+                "websocket_heartbeat_interval": 30,
+                "enable_api_keys": true,
+                "enable_password_change_form": true,
+                "enable_version_update_check": true,
+                "offline_mode": false,
+                "enable_pyodide_file_persistence": false,
+                "enable_public_active_users_count": false,
+                "enable_easter_eggs": true,
+                "enable_plugins": false,
+                "enable_tools": true,
+                "enable_functions": true,
+                "enable_tool_servers": true,
+                "enable_machines": false,
+                "enable_folders": true,
+                "folder_max_file_count": 20,
+                "enable_channels": true,
+                "enable_teams": true,
+                "enable_tasks": true,
+                "enable_encrypted_channels": true,
+                "enable_apps": true,
+                "enable_calendar": true,
+                "enable_calendar_subscriptions": false,
+                "enable_calendar_publishing": false,
+                "enable_calendar_caldav": false,
+                "enable_automations": true,
+                "enable_automation_webhooks": true,
+                "enable_notes": true,
+                "enable_comments": true,
+                "enable_notifications": true,
+                "enable_context_compaction": true,
+                "enable_tool_permissions": true,
+                "enable_tool_permissions_auto": true,
+                "enable_web_search": true,
+                "enable_web_search_confirmation": true,
+                "web_search_confirmation_content": "Confirm web search?",
+                "enable_code_execution": true,
+                "enable_code_interpreter": true,
+                "enable_image_generation": true,
+                "enable_video_generation": true,
+                "enable_autocomplete_generation": true,
+                "enable_title_generation": true,
+                "enable_follow_up_generation": true,
+                "enable_tags_generation": true,
+                "enable_community_sharing": false,
+                "enable_message_rating": true,
+                "enable_user_webhooks": true,
+                "enable_user_status": true,
+                "enable_admin_export": true,
+                "enable_admin_chat_access": true,
+                "enable_admin_analytics": false,
+                "enable_google_drive_integration": false,
+                "enable_onedrive_integration": false,
+                "enable_memories": true,
+                "enable_subagents": true,
+                "enable_skill_lazy_loading": true,
+                "some_future_gate": {"nested": [1, 2]}
+              }
+            }
+            """.trimIndent(),
+        )
+        val f = config.features!!
+        // The stricter machines gate decodes alongside the legacy one —
+        // enable_machines:false while enable_tool_servers:true is exactly the
+        // v0.14 shape when no machines.connections row is enabled.
+        assertTrue(f.enable_tool_servers == true)
+        assertTrue(f.enable_machines == false)
+        assertTrue(f.machinesEnabled == false)
+        assertTrue(f.enable_subagents == true) // Phase-3 agent-views gate
+        assertTrue(f.enable_tasks == true)
+        assertTrue(f.enable_automations == true)
+        assertTrue(f.enable_automation_webhooks == true)
+        assertTrue(f.enable_calendar == true)
+        assertTrue(f.enable_teams == true)
+        assertTrue(f.enable_apps == true)
+        assertTrue(f.enable_comments == true)
+        assertTrue(f.enable_notifications == true)
+        assertTrue(f.enable_context_compaction == true)
+        assertTrue(f.enable_tool_permissions == true)
+        assertTrue(f.enable_tool_permissions_auto == true)
+        assertTrue(f.enable_video_generation == true)
+        assertTrue(f.enable_user_status == true)
+        assertTrue(f.enable_encrypted_channels == true)
+        assertTrue(f.enable_password_change_form == true)
+        assertTrue(f.enable_message_rating == true)
+        assertTrue(f.enable_user_webhooks == true)
+        assertTrue(f.enable_community_sharing == false)
+        assertTrue(f.enable_google_drive_integration == false)
+        assertTrue(f.enable_onedrive_integration == false)
+        assertTrue(f.tether == true)
+        assertTrue(f.auth_sessions == true)
+        assertTrue(f.offline_mode == false)
+        assertTrue(f.enable_easter_eggs == true)
+        assertTrue(f.enable_public_active_users_count == false)
+        assertEquals(30, f.websocket_heartbeat_interval)
+        assertEquals(20, f.folder_max_file_count)
+        assertTrue(f.slim == false)
+        assertTrue(f.enable_web_search_confirmation == true)
+        assertEquals("Confirm web search?", f.web_search_confirmation_content)
+        // Unknown future keys ride through without crashing anything.
+        assertTrue(f.enable_notes == true)
+    }
+
+    // Pre-0.14 payload: NONE of the new gates present → all null, no crash.
+    // The resolved machines gate falls back to the legacy flag.
+    @Test
+    fun config_pre014FeatureGateSetAbsentDecodesNull() {
+        val config = json.decodeFromString<AppConfig>(
+            """
+            {
+              "status": true,
+              "features": {
+                "auth": true,
+                "enable_websocket": true,
+                "enable_tool_servers": true,
+                "enable_web_search": true
+              }
+            }
+            """.trimIndent(),
+        )
+        val f = config.features!!
+        assertTrue(f.enable_tool_servers == true)
+        assertEquals(null, f.enable_machines)
+        assertTrue(f.machinesEnabled == true) // fallback to the legacy flag
+        assertEquals(null, f.enable_subagents)
+        assertEquals(null, f.enable_tasks)
+        assertEquals(null, f.enable_calendar)
+        assertEquals(null, f.enable_teams)
+        assertEquals(null, f.websocket_heartbeat_interval)
+    }
+
     // GET /api/config default_prompt_suggestions — 0.13 servers send
     // title/content as per-language ARRAYS; older servers send plain strings.
     // BOTH must decode: a decode crash on the array form threw away ALL of

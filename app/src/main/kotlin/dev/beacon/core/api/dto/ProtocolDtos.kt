@@ -93,6 +93,56 @@ data class Features(
      *  also requires ≥1 enabled machines.connections row. Pre-0.14 servers
      *  omit it; servers ≥0.14 send BOTH flags (main.py:2525-2527). */
     val enable_machines: Boolean? = null,
+    // ── v0.14.0 gate set (main.py:2495-2582) — decode-and-hold: gates are
+    //    consumed only as their surfaces land (plan Phases 3+). All nullable;
+    //    pre-0.14 servers omit most keys (schema velocity tolerated). ──
+    val slim: Boolean? = null,
+    val auth_sessions: Boolean? = null,
+    val tether: Boolean? = null,
+    val enable_signup_password_confirmation: Boolean? = null,
+    val websocket_heartbeat_interval: Int? = null,
+    val enable_plugins: Boolean? = null,
+    val enable_password_change_form: Boolean? = null,
+    val enable_version_update_check: Boolean? = null,
+    val offline_mode: Boolean? = null,
+    val enable_pyodide_file_persistence: Boolean? = null,
+    val enable_public_active_users_count: Boolean? = null,
+    val enable_easter_eggs: Boolean? = null,
+    val folder_max_file_count: Int? = null,
+    val enable_teams: Boolean? = null,
+    val enable_tasks: Boolean? = null,
+    val enable_encrypted_channels: Boolean? = null,
+    val enable_apps: Boolean? = null,
+    val enable_calendar: Boolean? = null,
+    val enable_calendar_subscriptions: Boolean? = null,
+    val enable_calendar_publishing: Boolean? = null,
+    val enable_calendar_caldav: Boolean? = null,
+    val enable_automations: Boolean? = null,
+    val enable_automation_webhooks: Boolean? = null,
+    val enable_comments: Boolean? = null,
+    val enable_notifications: Boolean? = null,
+    val enable_context_compaction: Boolean? = null,
+    val enable_tool_permissions: Boolean? = null,
+    val enable_tool_permissions_auto: Boolean? = null,
+    val enable_web_search_confirmation: Boolean? = null,
+    val web_search_confirmation_content: String? = null,
+    val enable_video_generation: Boolean? = null,
+    val enable_autocomplete_generation: Boolean? = null,
+    val enable_community_sharing: Boolean? = null,
+    val enable_message_rating: Boolean? = null,
+    val enable_user_webhooks: Boolean? = null,
+    val enable_user_status: Boolean? = null,
+    val enable_admin_export: Boolean? = null,
+    val enable_admin_chat_access: Boolean? = null,
+    val enable_admin_analytics: Boolean? = null,
+    val enable_google_drive_integration: Boolean? = null,
+    val enable_onedrive_integration: Boolean? = null,
+    /** main.py:2570 — the Phase-3 agent-views gate (re-verified: present in
+     *  the v0.14.0 authenticated features block). */
+    val enable_subagents: Boolean? = null,
+    val enable_skill_lazy_loading: Boolean? = null,
+    val enable_onedrive_personal: Boolean? = null,
+    val enable_onedrive_business: Boolean? = null,
 ) {
     /** Resolved machines/terminal-servers gate: `enable_machines ?: enable_tool_servers`.
      *  Newer servers' stricter flag wins; older ones fall back to the former name. */

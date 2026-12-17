@@ -643,3 +643,40 @@ after the read mark (InboxHost.svelte:38-64). Rules are pure and tested:
 the 10-label map with actor/model fallbacks, announcement bodies read
 `data.message` (preview is empty for them), the unread dot tracks `is_new`
 (the /open flag, not `read_at`), and relative time parses stringified ns.
+
+## Apps (2026-12-17, gap-analysis Phase 6 B10)
+
+Wire proof verified against the open-webui clone (v0.14.0 line) at
+/home/deck/open-webui; every Beacon delta below cites these lines.
+
+| Item | Evidence | file:line |
+| --- | --- | --- |
+| Mount + gate | apps router mounted at `/api/v1/apps`; gate `apps.enable` (default **FALSE**) surfaces as `features.enable_apps` in `/api/config`; every route 404s while the gate is off | main.py:808, :2415, :2534; config.py:2156; routers/apps.py:46-47, :65-66; utils/apps.py:237-238 |
+| List | `GET /apps` → BARE list of app rows + `connection_status`; admins see every app, non-admins only rows that are `is_active` AND carry an access grant | routers/apps.py:44-55, :51-54 |
+| Response shape | `AppResponse {connection_status, id, slug, name, is_active, configured, data, created_at, updated_at}`; `GET /{id}` (ADMIN) adds `access_grants[{principal_type, principal_id, permission}]` | models/apps.py:248-257, :260-261; routers/apps.py:140-156 |
+| Secret | `api_key` never leaves the model (`Field(exclude=True)`); `configured` = `bool(api_key)` is the only client-visible trace; `data` strips `connection_token`/`webui_url` | models/apps.py:40; utils/apps.py:229-230 |
+| Manifest preview | `POST /manifest/preview` (ADMIN) `{url*, api_key?, app_id?}` → `Manifest{id, name, description, profile_image_url?, public_key, requested_scopes}`; the server BEEPS the app server's manifest endpoint with the key: no key → 400, 401/403 → 400 ("App rejected the API key"), other non-200 → 502, invalid body → 400. Scope literals: exactly 4 (`channels:mentions:read`/`channels:messages:read`/`channels:messages:write`/`channels:read`) | routers/apps.py:61-93, :74-75, :78-79, :80-83, :88-92; models/apps.py:53, :56-62 |
+| Create | `POST /apps` (ADMIN) `AppForm{manifest*, url*, api_key*, slug*, granted_scopes*, access_grants?}` → app row; granted scopes must be a subset of the manifest's requested ones (400); duplicate slug 409s; new apps start `is_active=false` | routers/apps.py:98-134, :108-109, :129-132, :116; models/apps.py:217-226 (access_grants default: `[{user, *, read}]`) |
+| Update | `PATCH /{id}` (ADMIN) `AppUpdateForm{is_active?, name?, settings?, manifest?, granted_scopes?, access_grants?}`; `is_active=true` is REJECTED 400 — the app must be CONNECTED to enable; a manifest change must keep the same identity `id` and re-review scopes | routers/apps.py:162-197, :167-168, :177-178, :179-182, :193-194 |
+| Connect | `POST /{id}/connect` (ADMIN) `AppConnectionForm{api_key?}`; a CHANGED key drops `connection_token`/`installation_id`; no key stored anywhere 400s; answers the app row with `connection_status 'connected'` | routers/apps.py:203-233, :217-218, :220-221, :233 |
+| Uninstall | `DELETE /{id}` (ADMIN) → the final app row | routers/apps.py:239-243 |
+| Interactions | `POST /{id}/interactions` (VERIFIED-user) `AppInteractionForm{message_id*, action_id*}`; the message must belong to this app (404) and carry the action (400); the server invokes the app server over the signed channel and answers `{type:'ack'}` or the `AppChannelReply` fields PLUS a `message` dict when type is message/update and visibility is channel | routers/apps.py:249-279, :258-259, :262-264; utils/apps.py:567-585, :571-572, :576-584 |
+| App message payload | APP messages carry `app_id` + a raw `data` blob whose `app` key holds `{embeds: [...], actions: [...]}` — `Embed{title, description, url, color, author, footer, thumbnail, fields}` and `Action{action_id XOR url (server-enforced), label, context}`; the channel message route answers `MessageUserResponse` (= MessageModel + user, `data` raw) | models/apps.py:124-161, :186-200; models/messages.py:83, :95; routers/channels.py:988; routers/apps.py:261 |
+| TIMESTAMP NOTE | `created_at`/`updated_at` are NANoseconds (`time.time_ns()`) — epochToMillis normalizes by magnitude | routers/apps.py:110 |
+
+Beacon deltas: `core/api/AppsApis.kt` — all eight routes (list/details/
+preview/create/update/connect/uninstall/interactions; BARE bodies). The api_key
+is write-only: `configured` is the only client-visible trace (models/apps.py:40).
+`feature/surfaces/AppsScreen.kt` — `AppsViewModel` + READ-ONLY surface gated by
+`features.enable_apps` (main.py:2534; server default FALSE config.py:2156) with
+a sidebar/rail row + per-row visibility toggle; rows show name/slug, the
+connection·active·configured status line, and the manifest description +
+granted scopes read from the raw `data` blob with schema-velocity-safe rules.
+The admin management flows (preview/create/connect/update/uninstall) stay on
+the web (Settings/Apps.svelte) — the API layer carries them so the wire is
+exercised and fixture-tested. Channel messages (B10 interactions):
+`ChannelMessageRow` gained `app_id`/`data`; `ChannelChatScreen` renders the
+"App" marker + embed card + action chips (web parity Message.svelte:562, :708)
+— `action_id` chips POST the interaction via `SurfaceWriteViewModel.interact`
+and refetch the channel (the reply may create a channel-visible message),
+`url` chips open the browser.

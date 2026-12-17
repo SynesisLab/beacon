@@ -27,6 +27,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -61,6 +62,7 @@ import javax.inject.Inject
 class SurfaceWriteViewModel @Inject constructor(
     private val apis: WorkspaceApis,
     private val chatsApi: dev.beacon.core.api.ChatsApi,
+    private val appsApi: dev.beacon.core.api.AppsApis,
     private val socket: dev.beacon.core.network.socket.OwuiSocket,
 ) : ViewModel() {
 
@@ -327,6 +329,29 @@ class SurfaceWriteViewModel @Inject constructor(
             val ok = runCatching { apis.postChannelMessage(channelId, content, tempId) }.getOrDefault(false)
             set { copy(busy = false, error = if (ok) null else "Posting failed") }
             if (ok) channelMessages(channelId)
+        }
+    }
+
+    /**
+     * B10 app interaction (routers/apps.py:249-279): POST
+     * /api/v1/apps/{app_id}/interactions {message_id, action_id} — the server
+     * invokes the app server over the signed channel and may CREATE a
+     * channel-visible message or UPDATE the source (utils/apps.py:576-584),
+     * so the channel refetches after a successful call (the {type:'ack'}
+     * answer changes nothing visible, but the refetch is one read either
+     * way). A stale/unknown action answers 400/404 and surfaces as an error.
+     */
+    fun interact(appId: String, messageId: String, actionId: String, channelId: String) {
+        viewModelScope.launch {
+            set { copy(busy = true, error = null) }
+            val result = runCatching { appsApi.interact(appId, messageId, actionId) }
+            set {
+                copy(
+                    busy = false,
+                    error = result.exceptionOrNull()?.message?.let { "App action failed" },
+                )
+            }
+            if (result.isSuccess) channelMessages(channelId)
         }
     }
 
@@ -942,6 +967,10 @@ fun ChannelChatScreen(
 ) {
     val state by writeModel.state.collectAsStateWithLifecycle()
     var draft by remember { mutableStateOf("") }
+    // Hoisted: app-action url chips open the browser from a non-composable
+    // lambda (ChannelMessageRowView's onAction), so LocalContext must be read
+    // here in the composable scope.
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     androidx.compose.runtime.LaunchedEffect(channelId) {
         writeModel.channelMessages(channelId)
@@ -959,12 +988,26 @@ fun ChannelChatScreen(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) {
                 items(state.channelMessages, key = { it.id }) { message ->
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                        Text(
-                            message.content.orEmpty(),
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                    }
+                    ChannelMessageRowView(
+                        message = message,
+                        onAction = { action ->
+                            val appId = message.app_id.orEmpty()
+                            when {
+                                action.action_id != null && appId.isNotBlank() ->
+                                    writeModel.interact(appId, message.id, action.action_id, channelId)
+                                action.url != null -> {
+                                    runCatching {
+                                        context.startActivity(
+                                            android.content.Intent(
+                                                android.content.Intent.ACTION_VIEW,
+                                                android.net.Uri.parse(action.url),
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    )
                 }
             }
             Row(
@@ -987,6 +1030,85 @@ fun ChannelChatScreen(
                     Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Post")
                 }
             }
+        }
+    }
+}
+
+/** One channel message (B10): plain rows show the content; APP rows (app_id
+ *  set, models/messages.py:83) additionally carry an "App" marker (web parity,
+ *  Message.svelte:562) and the rich reply payload — embeds (author/title/
+ *  description/fields/footer, models/apps.py:124-141) and action chips.
+ *  action_id chips POST an interaction (routers/apps.py:249-279); url chips
+ *  open the browser — exactly one of the two, server-enforced
+ *  (models/apps.py:155-158). */
+@Composable
+internal fun ChannelMessageRowView(
+    message: ChannelMessageRow,
+    onAction: (dev.beacon.core.api.AppActionRow) -> Unit,
+) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+        if (isAppMessage(message.app_id)) {
+            Text(
+                "App",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Text(
+            message.content.orEmpty(),
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        messageAppEmbeds(message.data).forEach { embed ->
+            AppEmbedView(embed, Modifier.padding(top = 6.dp))
+        }
+        val actions = messageAppActions(message.data)
+        if (actions.isNotEmpty()) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 6.dp),
+            ) {
+                actions.forEach { action ->
+                    OutlinedButton(
+                        onClick = { onAction(action) },
+                        enabled = action.action_id != null || action.url != null,
+                    ) {
+                        Text(action.label, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** One app embed card (models/apps.py:124-141) — author, title, description,
+ *  field lines, footer. Color is admin chrome (models/apps.py:128) and the
+ *  web renders it as a border tint (AppChannelReply.svelte); the mobile row
+ *  keeps the text payload and skips the tint. */
+@Composable
+private fun AppEmbedView(embed: dev.beacon.core.api.AppEmbedRow, modifier: Modifier = Modifier) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        embed.author?.name?.takeIf { it.isNotBlank() }?.let {
+            Text(it, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        }
+        embed.title.takeIf { it.isNotBlank() }?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+            )
+        }
+        embed.description.takeIf { it.isNotBlank() }?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        embed.fields.forEach { field ->
+            Text(
+                "${field.name}: ${field.value}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        embed.footer?.text?.takeIf { it.isNotBlank() }?.let {
+            Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
         }
     }
 }

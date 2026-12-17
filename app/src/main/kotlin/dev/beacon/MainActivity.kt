@@ -191,6 +191,7 @@ private fun BeaconNavHost(
                 calendarGate = gateUi.calendarGate,
                 teamsGate = gateUi.teamsGate,
                 notificationsGate = gateUi.notificationsGate,
+                appsGate = gateUi.appsGate,
                 userName = snapshot.userName,
                 userEmail = snapshot.signedInEmail,
                 userRole = snapshot.userRole,
@@ -211,6 +212,7 @@ private fun BeaconNavHost(
                     "surface/skills" -> "skills"
                     "surface/activity" -> "activity"
                     "surface/notifications" -> "notifications"
+                    "surface/apps" -> "apps"
                     else -> "chats"
                 },
             )
@@ -910,6 +912,24 @@ private fun SurfaceRoute(
                     notificationsVm.select(row) { route -> nav.navigate(route) { launchSingleTop = true } }
                 },
                 onLoadMore = notificationsVm::loadMore,
+            )
+        }
+        "apps" -> {
+            // B10 external apps: gated by features.enable_apps (main.py:2534;
+            // server default FALSE config.py:2156). READ-ONLY list — the
+            // create/preview/connect/uninstall admin flows stay on the web
+            // (Settings/Apps.svelte); the API layer carries them for the wire
+            // tests. Own VM; resume re-syncs the list.
+            val appsVm: dev.beacon.feature.surfaces.AppsViewModel = hiltViewModel()
+            val appsUi = appsVm.state.collectAsStateWithLifecycle().value
+            androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+                appsVm.load()
+                onPauseOrDispose { }
+            }
+            dev.beacon.feature.surfaces.AppsScreen(
+                ui = appsUi,
+                onBack = onBack,
+                onRefresh = appsVm::refresh,
             )
         }
         "memories" -> dev.beacon.feature.surfaces.MemoriesScreen(

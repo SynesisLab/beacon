@@ -66,6 +66,9 @@ data class SidebarState(
     /** notifications.enable gate for the Notifications nav row (hidden when
      *  false — main.py:2543; server default TRUE, config.py:2197). */
     val notificationsGate: Boolean = false,
+    /** apps.enable gate for the Apps nav row (hidden when false —
+     *  main.py:2534; server default FALSE, config.py:2156). */
+    val appsGate: Boolean = false,
     val userName: String? = null,
     val userEmail: String? = null,
     val userRole: String? = null,
@@ -181,6 +184,12 @@ fun BeaconSidebar(
         // doesn't expose it, like every other capability flag.
         if (state.notificationsGate && "notifications" !in state.hiddenRows) {
             SidebarRow("notifications", "⚑", "Notifications", state.activeRow == "notifications", actions.goto)
+        }
+        // B10 external apps: gated by features.enable_apps (main.py:2534;
+        // server default FALSE config.py:2156) — hidden unless the server
+        // exposes it. Read-only list (admin management lives on the web).
+        if (state.appsGate && "apps" !in state.hiddenRows) {
+            SidebarRow("apps", "⊙", "Apps", state.activeRow == "apps", actions.goto)
         }
         // B2 activity feed: NO config gate — the router is always mounted
         // (main.py:807); only the user's visibility toggle hides it.

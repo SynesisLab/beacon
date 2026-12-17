@@ -409,4 +409,11 @@ data class ChannelMessageRow(
     val user_id: String? = null,
     val is_pinned: Boolean? = null,
     val created_at: Long? = null,
+    /** Set on APP messages (models/messages.py:83; the channel message route
+     *  answers MessageUserResponse = MessageModel + user, :988). */
+    val app_id: String? = null,
+    /** Raw message data — for app rows it carries
+     *  {app: {embeds: [...], actions: [...]}} (routers/apps.py:261 reads
+     *  the same shape; models/apps.py:164 AppChannelMessage). */
+    val data: JsonObject? = null,
 )

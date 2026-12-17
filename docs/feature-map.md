@@ -71,6 +71,7 @@ key, recovery codes) → model pick.
 - Files/attachments: `core/data/UploadQueue.kt` + `FilesApi` (`GET /api/v1/files/?process=`, `GET /api/v1/files/{id}/content`, display_file instances → `FileViewerScreen`)
 - Comments (B8): 💬 topbar action gated by `features.enable_comments` (main.py:2542, default FALSE config.py:2196) AND an existing chat → full-screen `CommentsPanel` overlay bound to `resource_type "chat"` (web parity: the same panel is embedded in chat tabs, Tabs.svelte:2453). Threads/replies with quote, etag-guarded edit/delete, optimistic reactions (`CommentsApis`, `feature/comments/`; proofs: protocol-notes §Comments)
 - Notifications (B9): ⚑ sidebar/rail row + surface gated by `features.enable_notifications` (main.py:2543, default TRUE config.py:2197). Inbox with unseen count, `POST /open` first-load acknowledge (web parity InboxPanel.svelte:65-82), tap = read mark (`PATCH /{id}`) + chat-only navigation (`NotificationsApis`, `feature/surfaces/NotificationsScreen.kt`; proofs: protocol-notes §Notifications)
+- Apps (B10): ⊙ sidebar/rail row + surface gated by `features.enable_apps` (main.py:2534, default FALSE config.py:2156). READ-ONLY installed-app list — name/slug, connection·active·configured status line, manifest description + granted scopes (`AppsApis.list`, `feature/surfaces/AppsScreen.kt`); app channel messages render the "App" marker + embed card + action chips — `action_id` chips POST `/apps/{id}/interactions` and refetch the channel, `url` chips open the browser (web parity Message.svelte:562, :708; proofs: protocol-notes §Apps)
 
 ### Rendering pipeline (§4 contract)
 
@@ -176,6 +177,7 @@ Files: `GET /api/v1/files/?page=1&content=false`, `/?process=`, `GET /{id}/conte
 Audio: `GET /api/v1/audio/models`, `POST /speech`, `POST /transcriptions`
 Comments (gated `enable_comments`): `GET /api/v1/comments/` (list), `POST /`, `/context`, `/mentions`, `/{id}` (edit), `/{id}/replies` (list+post), `/{id}/reactions` (PUT react / DELETE unreact)
 Notifications (gated `enable_notifications`, default TRUE): `GET /api/v1/notifications/inbox` (list), `/inbox/count`, `POST /inbox/open` (mark-all-read), `PATCH /inbox/{id}` (mark-one-read)
+Apps (gated `enable_apps`, default FALSE): `GET /api/v1/apps` (list), `GET /{id}` (admin details + access_grants), `POST /manifest/preview`, `POST /` (create), `PATCH /{id}` (update), `POST /{id}/connect`, `DELETE /{id}` (uninstall), `POST /{id}/interactions` (VERIFIED-user; action_id xor url per action)
 Workspaces: folders / notes / channels / memories / prompts / tools / knowledge (§4 table)
 Sockets: `wss://…/ws/socket.io` (websocket-only) — rooms `events:chat`, `events:channel` (+user-join); `event_call` execute → sandbox
 

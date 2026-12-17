@@ -74,6 +74,10 @@ data class LoaderState(
      *  2197) — gates the Notifications row + route. Every inbox route 404s
      *  while the gate is off (routers/notifications.py:35-37). */
     val notificationsGate: Boolean = false,
+    /** apps.enable (main.py:2534; server default FALSE config.py:2156) —
+     *  gates the Apps row + route. Every route 404s while off
+     *  (routers/apps.py:47-48). */
+    val appsGate: Boolean = false,
     /** Per-user workspace permission `skills` — NOT a config flag: the session
      *  payload carries it (auths.py:256); gates the Workspace Skills section
      *  exactly like the web (Workspace.svelte:56). */
@@ -130,6 +134,7 @@ class WorkspaceApisLoader @Inject constructor(
                         calendarGate = features?.enable_calendar == true,
                         teamsGate = features?.enable_teams == true,
                         notificationsGate = features?.enable_notifications == true,
+                        appsGate = features?.enable_apps == true,
                     )
                 } catch (_: Exception) {
                 }

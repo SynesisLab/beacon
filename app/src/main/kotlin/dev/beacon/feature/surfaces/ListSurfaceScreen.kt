@@ -27,6 +27,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.unit.dp
 
 // ── M4 fix: Workspace as REAL sections (prompts/tools/knowledge rows), not a
@@ -37,6 +39,7 @@ import androidx.compose.ui.unit.dp
 fun WorkspaceScreen(
     onBack: () -> Unit,
     onPrompt: (dev.beacon.core.api.PromptRow) -> Unit,
+    onSkills: () -> Unit = {},
 ) {
     val vm: SurfaceViewModel = androidx.hilt.navigation.compose.hiltViewModel()
     val state by vm.state.collectAsStateWithLifecycle()
@@ -114,7 +117,32 @@ fun WorkspaceScreen(
                     HorizontalDivider()
                 }
             }
-            if (state.prompts.isEmpty() && state.tools.isEmpty() && state.knowledge.isEmpty() && !state.loading) {
+            // B7 skills section: gated by the PER-USER workspace permission
+            // `skills` (NOT a config flag — the session payload carries it,
+            // auths.py:256; same rule as the web's Workspace tab, Workspace.
+            // svelte:56). Tapping the section opens the Skills surface.
+            if (state.skillsGate) {
+                item {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { onSkills() }
+                            .padding(horizontal = 20.dp, vertical = 12.dp)
+                            .semantics { testTag = "workspace_skills_row" },
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Skills", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Manage the skills available to chats",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    HorizontalDivider()
+                }
+            }
+            if (state.prompts.isEmpty() && state.tools.isEmpty() && state.knowledge.isEmpty() && !state.skillsGate && !state.loading) {
                 item {
                     Text(
                         "No workspace items on this server yet.",

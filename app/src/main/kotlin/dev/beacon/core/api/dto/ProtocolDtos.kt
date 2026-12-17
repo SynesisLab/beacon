@@ -324,4 +324,20 @@ data class SessionUser(
     val email: String? = null,
     val role: String? = null,
     val profile_image_url: String? = null,
+    /** auths.py:256 — the resolved permission dict (get_permissions,
+     *  access_control/__init__.py:47-67): {workspace:{skills,...}, sharing:{...},
+     *  features:{...}}. The web gates its Workspace skills tab with
+     *  `role === 'admin' || permissions.workspace.skills` (Workspace.svelte:56). */
+    val permissions: SessionPermissions? = null,
+)
+
+/** The nested slice of the session permissions Beacon reads. */
+@Serializable
+data class SessionPermissions(
+    val workspace: SessionWorkspacePermissions? = null,
+)
+
+@Serializable
+data class SessionWorkspacePermissions(
+    val skills: Boolean? = null,
 )

@@ -70,6 +70,10 @@ data class LoaderState(
     val calendarGate: Boolean = false,
     /** teams.enable (main.py:2531) — gates the Teams row + route. */
     val teamsGate: Boolean = false,
+    /** Per-user workspace permission `skills` — NOT a config flag: the session
+     *  payload carries it (auths.py:256); gates the Workspace Skills section
+     *  exactly like the web (Workspace.svelte:56). */
+    val skillsGate: Boolean = false,
 )
 
 @Singleton
@@ -123,6 +127,18 @@ class WorkspaceApisLoader @Inject constructor(
                         teamsGate = features?.enable_teams == true,
                     )
                 } catch (_: Exception) {
+                }
+            }
+            // The skills gate is PER-USER, not a config flag: the session
+            // payload carries `permissions` (auths.py:256; get_permissions,
+            // access_control/__init__.py:47-67). The web shows its Workspace
+            // skills tab for `role === 'admin' || permissions.workspace.skills`
+            // (Workspace.svelte:56) — same rule here.
+            launch {
+                runCatching { api.sessionUser() }.getOrNull()?.let { user ->
+                    _state.value = _state.value.copy(
+                        skillsGate = user.role == "admin" || user.permissions?.workspace?.skills == true,
+                    )
                 }
             }
 

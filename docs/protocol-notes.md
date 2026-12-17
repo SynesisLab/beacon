@@ -522,3 +522,33 @@ role labels, owner-only Promote/Demote + Remove, Leave on the caller's own
 row; add-member picker rides `/users/search`). Sidebar/rail rows are gated by
 `features.enable_teams` (hidden when false); the route is `surface/teams` and
 refreshes on resume like the other drawer surfaces.
+
+## Skills surface (2026-12-17, gap-analysis Phase 5 B7)
+
+Wire proof verified against the open-webui clone (v0.14.0 line) at
+/home/deck/open-webui; every Beacon delta below cites these lines.
+
+| Item | Evidence | file:line |
+| --- | --- | --- |
+| Mount + gate | skills router mounted at `/api/v1/skills` with NO global gate — access is PER-USER: the workspace permission `skills` (`USER_PERMISSIONS_WORKSPACE_SKILLS_ACCESS`, config default FALSE); the web gates its Workspace skills tab with `role === 'admin' \|\| permissions.workspace.skills` | main.py:822; config.py:1814-1815, :2033; Workspace.svelte:56 |
+| Client-visible gate | the session payload carries the resolved permission dict: `'permissions': user_permissions` (nested `{workspace:{skills,...}}` via get_permissions) | auths.py:256; access_control/__init__.py:47-67 |
+| List | `GET /api/v1/skills/` → BARE `list[SkillUserResponse]`; the `query` filter is applied CLIENT-side. `GET /list` → the WRAPPED `SkillAccessListResponse {items,total}` (30/page) whose rows carry `write_access` — the list route is the one to ride | routers/skills.py:55-75, :77-135; models/skills.py:90-96, :118-125 |
+| Detail | `GET /id/{id}` → `Optional[SkillDetailResponse]` = the list row + `content` (the list rows carry NO content) | routers/skills.py:289-333; models/skills.py:94-96 |
+| Create | `POST /create` — SkillForm{id*, name*, description?, content?}; the server SLUGS the id (lowercase, spaces→'-', `[a-z0-9_-]+` enforced, 400 otherwise); 401 unless the caller holds `workspace.skills` OR `workspace.skills_import` | routers/skills.py:212-236, :219-226; models/skills.py:103-116 |
+| Update | `POST /id/{id}/update` — SkillForm again (id included in the body); `exclude_unset` — only sent fields apply; write grant or owner or admin | routers/skills.py:334-392, :365 |
+| Toggle | `POST /id/{id}/toggle` — NO body parameter at all → `Optional[SkillModel]` | routers/skills.py:457-507 |
+| Delete | `DELETE /id/{id}/delete` → bare bool body — decode it, never trust the 200 | routers/skills.py:508-549 |
+| Files | `GET /id/{id}/files` → `{version_id, files:[{path,size,encoding}]}` (summaries only) | routers/skills.py:550-563; utils/skill_files.py:345-346 |
+| TIMESTAMP NOTE | created_at/updated_at are epoch SECONDS (`int(time.time())`) — NOT the ns unit of automations/calendar; `epochToMillis` normalizes by magnitude | models/skills.py:198-199, :58-59 |
+
+Beacon deltas: `core/api/SkillsApis.kt` (list/detail/files/create/update/
+toggle/delete; toggle posts an EMPTY body — the route takes no form_data;
+delete decodes the bool). `feature/surfaces/SkillsScreen.kt` (own
+`SkillsViewModel`; list with Active/Inactive labels; full-screen detail
+overlay — content + file list; Toggle/Edit/Delete gated by the server's own
+`write_access` verdict; the create dialog slugs the id client-side to match
+routers/skills.py:230-236 so the stored id is predictable). The Workspace
+screen shows a "Skills" section gated by the PER-USER permission —
+`SessionUser.permissions.workspace.skills` (auths.py:256), same rule as the
+web (Workspace.svelte:56); the route is `surface/skills` and refreshes on
+resume like the other surfaces.

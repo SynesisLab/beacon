@@ -207,6 +207,7 @@ private fun BeaconNavHost(
                     "surface/automations" -> "automations"
                     "surface/calendar" -> "calendar"
                     "surface/teams" -> "teams"
+                    "surface/skills" -> "skills"
                     else -> "chats"
                 },
             )
@@ -925,7 +926,35 @@ private fun SurfaceRoute(
                 dev.beacon.feature.chat.ShareSeed.pending = promptContent(prompt)
                 nav.navigate(ROUTE_CHAT_NEW)
             },
+            onSkills = { nav.navigate("surface/skills") },
         )
+        "skills" -> {
+            // B7 skills surface: gated by the PER-USER workspace permission
+            // `skills` (auths.py:256 — not a config flag); the drawer loader
+            // resolved the gate (WorkspaceApisLoader) and WorkspaceScreen hides
+            // the entry when it is off. Own VM: the list carries write_access
+            // and the detail overlay fetches content + files per row.
+            val skillsVm: dev.beacon.feature.surfaces.SkillsViewModel = hiltViewModel()
+            val skillsUi = skillsVm.state.collectAsStateWithLifecycle().value
+            androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+                skillsVm.refresh()
+                onPauseOrDispose { }
+            }
+            dev.beacon.feature.surfaces.SkillsScreen(
+                ui = skillsUi,
+                actions = dev.beacon.feature.surfaces.SkillsActions(
+                    onBack = onBack,
+                    onOpen = skillsVm::open,
+                    onClose = skillsVm::close,
+                    onCreate = skillsVm::create,
+                    onToggle = skillsVm::toggle,
+                    onDelete = skillsVm::delete,
+                    onStartEdit = skillsVm::startEdit,
+                    onCancelEdit = skillsVm::cancelEdit,
+                    onSaveEdit = skillsVm::saveEdit,
+                ),
+            )
+        }
         else -> onBack()
     }
 }

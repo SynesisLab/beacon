@@ -62,6 +62,8 @@ data class LoaderState(
     val memoriesGate: Boolean = false,
     val channelsGate: Boolean = false,
     val workspaceGate: Boolean = false,
+    /** tasks.enable (main.py:2414) — gates the Tasks sidebar/rail row + route. */
+    val tasksGate: Boolean = false,
 )
 
 @Singleton
@@ -109,6 +111,7 @@ class WorkspaceApisLoader @Inject constructor(
                         memoriesGate = features?.enable_memories == true,
                         channelsGate = features?.enable_channels == true,
                         workspaceGate = features?.enable_tools == true || features?.enable_functions == true,
+                        tasksGate = features?.enable_tasks == true,
                     )
                 } catch (_: Exception) {
                 }

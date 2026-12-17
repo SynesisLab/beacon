@@ -392,3 +392,35 @@ via CookieManager (retrying the cookie-store race, then failing), and feeds
 `webui.url` is configured on a DIFFERENT host, the callback redirects there and
 the host check does not match — sign-in completes in the sheet but Beacon does
 not intercept; the user closes and signs in by password/API key.
+
+## Tasks surface (2026-12-17, gap-analysis Phase 4 B3)
+
+Wire proof verified against the open-webui clone (v0.14.0 line) at
+/home/deck/open-webui; every Beacon delta below cites these lines.
+
+| Item | Evidence | file:line |
+| --- | --- | --- |
+| Mount + gate | tasks router mounted at `/api/v1/tasks`; EVERY route behind `check_tasks_enabled` → 403 `FEATURE_DISABLED('Tasks')` unless `tasks.enable` | main.py:828; routers/tasks.py:42-46; config.py `ENABLE_TASKS` default False |
+| Client flag | `features.enable_tasks` in `/api/config` | main.py:2532 |
+| List | `GET /api/v1/tasks/?page=N` → `TaskListResponse {tasks, total, has_more}`; page ≥1, fixed `TASK_PAGE_SIZE=50` (no limit/skip params); default sort `updated_at` desc | routers/tasks.py:59-62, :187-235; models/tasks.py:53 |
+| Query params | `folder_id`, `assigned_to_me`, `created_by_me`, `search`, `status[]`, `category[]` (+`none`), `priority[]`, `assignee_id[]`, `folder[]`, `tag[]`, `updated_at_gte` (epoch SECONDS) | routers/tasks.py:187-203 |
+| Row shape | TaskModel: id, folder_id, number, user_id, title, description?, status, priority?, assignee_id?, due_date?, status_at, status_durations?, started/completed/canceled_at?, data?, meta?, created_at, updated_at — timestamps epoch SECONDS | models/tasks.py:151-176 |
+| TaskResponse extras | folder{id,user_id,name,icon,statuses}, user{id,name}, assignee{id,name}, chat_count, write_access?, tags[{id,name,color}] — `folder.statuses` is the RAW folder meta list (may be empty) | routers/tasks.py:49-56; models/tags.py:210-217 |
+| Status vocabulary | glyphs backlog/todo/in_progress/waiting/done/canceled; folder-defined statuses live in folder.meta; EMPTY meta → `DEFAULT_TASK_STATUSES` fallback (ids = glyph names) — clients must mirror the fallback | models/tasks.py:34-51 |
+| Priorities | `urgent/high/medium/low`, most urgent first; none stores null | models/tasks.py:34 |
+| Create | `POST /create` TaskForm{folder_id*, title*, description?, status?, priority?, assignee_id?, due_date?, tags?}; omitted status → server default | models/tasks.py:193-213; routers/tasks.py:288-289 |
+| Update | `POST /id/{id}/update` (NOT PATCH) TaskUpdateForm all-optional; ONLY fields PRESENT in the body are considered (model_fields_set); unchanged values are no-ops; null CLEARS except title/status (400) | routers/tasks.py:395-408; models/tasks.py:228, :497 |
+| Delete | `DELETE /id/{id}/delete` → bare `true` | routers/tasks.py:449-450 |
+| Tags | `GET /id/{id}/tags`; `POST /id/{id}/tags` {name}; `DELETE /id/{id}/tags` WITH a JSON body {name}; PATCH adds {name,color} (color regex `^[a-z][a-z0-9-]*$`) | routers/tasks.py:346-347, :364-365, :377 |
+| Assignees | `GET /assignees?folder_id=&query=` → BARE `[{id,name}]` | routers/tasks.py:236 |
+| Tag catalog / count | `GET /tags?folder_id=` → bare `[{id,name,color,count}]`; `GET /count?folder_id=` → `{count}` (folder subtree) | routers/tasks.py:262, :276 |
+
+Beacon deltas: `core/api/TasksApis.kt` (list/create/update/delete/tags/
+assignees; update bodies carry ONLY the edited fields — never defaults, since
+presence is the signal); `feature/surfaces/TasksScreen.kt` (own `TasksViewModel`;
+paged list rides scroll-end against `has_more`; full-screen editor overlay —
+material3 1.4.0 has no Dialog; the client mirrors the DEFAULT_TASK_STATUSES
+fallback and labels statuses folder-name → glyph vocabulary → humanized id, so
+custom workflows render without crashes). Sidebar/rail rows + the Settings
+toggle are gated by `features.enable_tasks` (hidden when false); the route is
+`surface/tasks` and refreshes on resume like the other drawer surfaces.

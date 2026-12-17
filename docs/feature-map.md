@@ -14,7 +14,7 @@ data flow behind it. Read alongside `CLAUDE.md` (OWUI feature audit) and
 | `chat/{chatId}` | open chat (branch = current leaf) | `feature/chat/ChatScreen.kt` |
 | `settings` | account, appearance, sign-out, Advanced row | `feature/settings/SettingsScreen.kt` + `SettingsViewModel.kt` |
 | `settings/headers` | custom HTTP headers editor (ADR-0012) | `feature/settings/HeadersEditorScreen.kt` + `HeadersViewModel.kt` |
-| `surface/{key}` | key = `notes` / `memories` / `channels` / `files` / `workspace` | `feature/surfaces/*` (dispatch in `MainActivity.SurfaceRoute` :344) |
+| `surface/{key}` | key = `notes` / `memories` / `channels` / `files` / `workspace` / `tasks` (gated, B3) | `feature/surfaces/*` (dispatch in `MainActivity.SurfaceRoute`) |
 | `folder/{id}/{name}/chats` | chats inside a folder | `feature/surfaces/FolderChatsScreen.kt` |
 | `archived` | archived chats browser (0.3): paged lite list + unarchive | `feature/surfaces/SurfaceWriteScreens.kt` (`ArchivedChatsScreen`) |
 | `note/{id}`, `note/new` | note editor (read/merge update) | `feature/surfaces/SurfaceWriteScreens.kt` |
@@ -128,6 +128,7 @@ features flags (ui.* / channels / memories) — hide, don't crash.
 | Channels (gated) | `GET /api/v1/channels/`, `GET /api/v1/channels/{id}/messages` | `POST /api/v1/channels/{id}/messages/post`; live `events:channel` room refetch (`OwuiSocket` + debounced quiet refetch) |
 | Files | `GET /api/v1/files/?page=1&content=false` | open → native viewer / terminal server rows |
 | Workspace | `GET /api/v1/prompts/`, `/tools/`, `/knowledge/` (read-only today; tool-servers listing) | — (model editor = M4+ view-only first) |
+| Tasks (gated) | `GET /api/v1/tasks/?page=N` (50/page, `has_more`), `GET /api/v1/tasks/assignees?folder_id=` | `POST /create`, `POST /id/{id}/update` (fields-set — only edited fields), `DELETE /id/{id}/delete`, tag `POST`/`DELETE /id/{id}/tags` (DELETE carries a body) — `TasksApis` + `TasksScreen` (own VM; proofs: protocol-notes §Tasks) |
 | Terminal/Machines | `GET /api/v1/machines/` on v0.14.0+, `GET /api/v1/terminals/` before (`MachinesApi` probes once by Content-Type, caches the winner) | `read/list/upload` via `MachinesApi` (`/{prefix}/{id}/{path}?…`, `?directory=` upload query; ALWAYS single-slash; attach id rides BOTH `machine_id` + `terminal_id`) |
 
 ## 5. Socket layer (M4-d3)

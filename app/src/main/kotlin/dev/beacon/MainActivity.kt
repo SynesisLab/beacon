@@ -186,6 +186,7 @@ private fun BeaconNavHost(
                 search = homeUi.search,
                 memoriesGate = gateUi.memoriesGate,
                 channelsGate = gateUi.channelsGate,
+                tasksGate = gateUi.tasksGate,
                 userName = snapshot.userName,
                 userEmail = snapshot.signedInEmail,
                 userRole = snapshot.userRole,
@@ -199,6 +200,7 @@ private fun BeaconNavHost(
                     "surface/workspace" -> "workspace"
                     "surface/memories" -> "memories"
                     "surface/channels" -> "channels"
+                    "surface/tasks" -> "tasks"
                     else -> "chats"
                 },
             )
@@ -746,6 +748,32 @@ private fun SurfaceRoute(
             onNewNote = { nav.navigate("note/new") },
             onChanged = { vm.refresh() },
         )
+        "tasks" -> {
+            // B3 tasks surface (tasks.enable gate — main.py:2414). Own VM: the
+            // list is paged (50/page server-side) and the drawer loader has no
+            // tasks slot, so it stays out of SurfaceViewModel's data.
+            val tasksVm: dev.beacon.feature.surfaces.TasksViewModel = hiltViewModel()
+            val tasksUi = tasksVm.state.collectAsStateWithLifecycle().value
+            androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+                tasksVm.refresh()
+                onPauseOrDispose { }
+            }
+            dev.beacon.feature.surfaces.TasksScreen(
+                ui = tasksUi,
+                folders = state.folders,
+                actions = dev.beacon.feature.surfaces.TasksActions(
+                    onBack = onBack,
+                    onCreate = tasksVm::create,
+                    onSave = tasksVm::save,
+                    onDelete = tasksVm::delete,
+                    onOpenTask = tasksVm::openTask,
+                    onCloseTask = tasksVm::closeTask,
+                    onAddTag = tasksVm::addTag,
+                    onRemoveTag = tasksVm::removeTag,
+                    onLoadMore = tasksVm::loadMore,
+                ),
+            )
+        }
         "memories" -> dev.beacon.feature.surfaces.MemoriesScreen(
             writeModel = writeVm,
             loaderState = state,

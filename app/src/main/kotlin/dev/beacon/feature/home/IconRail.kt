@@ -140,6 +140,7 @@ fun IconRail(
             if ("workspace" !in state.hiddenRows) RailItem("workspace", "▦", state.activeRow == "workspace", "Workspace") { actions.goto("workspace") }
             if (state.memoriesGate && "memories" !in state.hiddenRows) RailItem("memories", "◍", state.activeRow == "memories", "Memories") { actions.goto("memories") }
             if (state.channelsGate && "channels" !in state.hiddenRows) RailItem("channels", "◈", state.activeRow == "channels", "Channels") { actions.goto("channels") }
+            if (state.tasksGate && "tasks" !in state.hiddenRows) RailItem("tasks", "☑", state.activeRow == "tasks", "Tasks") { actions.goto("tasks") }
             // Settings has NO rail item — it opens from the identity avatar.
 
             Spacer(Modifier.weight(1f))

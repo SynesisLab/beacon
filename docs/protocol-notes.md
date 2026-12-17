@@ -766,3 +766,26 @@ lock action (the web's "Join encrypted chat" affordance).
 `feature/surfaces/SurfaceViewModel.kt` — `encryptedChannelsGate` from
 `features.enable_encrypted_channels`. `MainActivity.kt` — the
 `channel/{id}/encrypted` route.
+
+## Playground (2026-12-17, gap-analysis Phase 6 B15)
+
+Wire proof verified against the open-webui clone (v0.14.0 line) at
+/home/deck/open-webui; every Beacon delta below cites these lines.
+
+| Item | Evidence | file:line |
+| --- | --- | --- |
+| Surface | `/playground` (+ `/completions`, `/images`) — three tabs Chat / Completions / Images | src/routes/(app)/playground/+layout.svelte; Playground.svelte:60-90 |
+| Gate | the ADMIN role — `$user?.role === 'admin'` (NOT a config flag) | Sidebar.svelte:486-487 |
+| Chat tab | ephemeral streaming chat via `POST /api/chat/completions` (the SAME transport as the main chat); messages live in local state only — no Room, no branches | Chat.svelte:109, :347-367 (apis/openai chatCompletion) |
+| Completions tab | text completion — one assistant message → streaming | Completions.svelte:44-58 |
+| Images tab | `POST /api/v1/images/generations` {prompt} → the uploaded image-file list; 403 when ENABLE_IMAGE_GENERATION is off | images.py:544-551; Images.svelte:87-93 |
+| Image row shape | `upload_image` returns `{id, url, name, content_type}`; url is a RELATIVE /api/v1/files/{id}/content path (needs the Bearer header) | images.py:536-540 |
+
+Beacon deltas: `core/api/OwuiApi.kt` — `imageGenerations(prompt)` posts
+{prompt} and decodes the url list (rows without a url are skipped).
+`feature/playground/PlaygroundViewModel.kt` — the admin gate (user role),
+the model picker (non-hidden models), the ephemeral chat/completions streams
+(the SAME SSE drain the engine uses, minus branches/Room), and the images
+generation. `feature/playground/PlaygroundScreen.kt` — the three-tab screen.
+`feature/home/BeaconSidebar.kt` — the Playground row (admin-gated).
+`MainActivity.kt` — the `surface/playground` route + activeRow mapping.

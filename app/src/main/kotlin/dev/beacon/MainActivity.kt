@@ -215,6 +215,7 @@ private fun BeaconNavHost(
                     "surface/notifications" -> "notifications"
                     "surface/apps" -> "apps"
                     "surface/sessions" -> "sessions"
+                    "surface/playground" -> "playground"
                     else -> "chats"
                 },
             )
@@ -968,6 +969,26 @@ private fun SurfaceRoute(
                 ui = sessionsUi,
                 onBack = onBack,
                 onRevoke = sessionsVm::revoke,
+            )
+        }
+        "playground" -> {
+            // B15 playground: gated by the ADMIN role (Sidebar.svelte:486-487),
+            // NOT a config flag. Own VM; resume re-syncs the model picker.
+            val playgroundVm: dev.beacon.feature.playground.PlaygroundViewModel = hiltViewModel()
+            val playgroundUi = playgroundVm.ui.collectAsStateWithLifecycle().value
+            androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+                playgroundVm.refresh()
+                onPauseOrDispose { }
+            }
+            dev.beacon.feature.playground.PlaygroundScreen(
+                ui = playgroundUi,
+                onBack = onBack,
+                onSelectModel = playgroundVm::selectModel,
+                onSetSystemPrompt = playgroundVm::setSystemPrompt,
+                onSendChat = playgroundVm::sendChat,
+                onSendCompletion = playgroundVm::sendCompletion,
+                onGenerateImages = playgroundVm::generateImages,
+                onStop = playgroundVm::stop,
             )
         }
         "memories" -> dev.beacon.feature.surfaces.MemoriesScreen(

@@ -287,6 +287,24 @@ class OwuiApi @Inject constructor(
         page.copy(items = page.items.distinctBy { it.id })
     }
 
+    /**
+     * B15 playground Images tab: POST /api/v1/images/generations {prompt} →
+     * the uploaded image-file list (each row carries `url`; the web renders
+     * them directly, Images.svelte:92, :145). 403 when the server's
+     * ENABLE_IMAGE_GENERATION is off (images.py:547-551) — the caller hides
+     * the tab, never crashes.
+     */
+    suspend fun imageGenerations(prompt: String): List<String> = withContext(Dispatchers.IO) {
+        val body = buildJsonObject { put("prompt", prompt) }
+        val request = Request.Builder()
+            .url(joinUrl(instance(), "/api/v1/images/generations"))
+            .post(json.encodeToString(kotlinx.serialization.json.JsonObject.serializer(), body)
+                .toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        val rows = client.newCall(request).await().decodeJson<List<JsonObject>>(json)
+        rows.mapNotNull { row -> (row["url"] as? kotlinx.serialization.json.JsonPrimitive)?.content }
+    }
+
     // ── M1 completions surface (verified: docs/protocol-notes.md M1 table) ────
 
     /**

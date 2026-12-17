@@ -20,6 +20,7 @@ data flow behind it. Read alongside `CLAUDE.md` (OWUI feature audit) and
 | `note/{id}`, `note/new` | note editor (read/merge update) | `feature/surfaces/SurfaceWriteScreens.kt` |
 | `channel/{id}/{name}` | channel chat stream | `feature/surfaces/ChannelChatScreen.kt` |
 | `channel/{id}/encrypted` | E2EE channel chat (gated `enable_encrypted_channels`, B13) | `feature/surfaces/EncryptedChannelScreen.kt` |
+| `surface/playground` | Chat / Completions / Images tabs (admin-gated, B15) | `feature/playground/PlaygroundScreen.kt` + `PlaygroundViewModel.kt` |
 | `file/{fileId}/{name}/{mime}?server&path` | native file viewer (+ terminal files); `text/html` renders in a sandboxed pinch-zoom WebView | `feature/chat/FileViewerScreen.kt` + `HtmlFileView.kt` + `FileViewerViewModel.kt` |
 | `terminal` | terminal surface (files tab, listing/CWD/read/upload) | `feature/terminal/TerminalScreen.kt` + `TerminalUi.kt` |
 
@@ -75,6 +76,7 @@ key, recovery codes) → model pick.
 - Apps (B10): ⊙ sidebar/rail row + surface gated by `features.enable_apps` (main.py:2534, default FALSE config.py:2156). READ-ONLY installed-app list — name/slug, connection·active·configured status line, manifest description + granted scopes (`AppsApis.list`, `feature/surfaces/AppsScreen.kt`); app channel messages render the "App" marker + embed card + action chips — `action_id` chips POST `/apps/{id}/interactions` and refetch the channel, `url` chips open the browser (web parity Message.svelte:562, :708; proofs: protocol-notes §Apps)
 - Sessions (B11): ⧉ sidebar/rail row + surface gated by `features.auth_sessions` (main.py:2497, hardcoded TRUE on v0.14.0+). Renewable human sessions — name, created·expiry status line, Revoke (`SessionsApis.list/revoke`, `feature/surfaces/SessionsScreen.kt`); the OAuth-session disconnect (`DELETE /auths/oauth/sessions/{provider}`) rides the API layer (web parity IntegrationsMenu.svelte:795; proofs: protocol-notes §Sessions)
 - Encrypted channels (B13): 🔒 topbar action in ChannelChatScreen gated by `features.enable_encrypted_channels` (main.py:2533) → `channel/{id}/encrypted` route. E2EE chat over the Socket.IO relay (`encryption:<action>` emits, `encryption:event` receives): status→start/join→bind (per-member 32-byte AES-256 key)→candidate/admit→welcome→mls packets; messages ride the socket only, never saved server-side. The symmetric core is ported from the web's vendored WASM Session (`core/encryption/E2eeCrypto.kt`, `feature/surfaces/EncryptedChannelScreen.kt`; web parity Channel.svelte:596-601; proofs: protocol-notes §Encrypted channels)
+- Playground (B15): ▶ sidebar row gated by the ADMIN role (Sidebar.svelte:486-487 — NOT a config flag) → `surface/playground`. Three tabs (Chat / Completions / Images, web parity Playground.svelte:60-90): ephemeral streaming chat + text completion ride the SAME `/api/chat/completions` SSE transport as the main chat (no Room/branches); Images POSTs `/api/v1/images/generations` {prompt} → url rows (`feature/playground/`; proofs: protocol-notes §Playground)
 
 ### Rendering pipeline (§4 contract)
 

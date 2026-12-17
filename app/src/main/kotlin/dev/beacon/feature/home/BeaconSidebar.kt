@@ -200,6 +200,12 @@ fun BeaconSidebar(
         if (state.sessionsGate && "sessions" !in state.hiddenRows) {
             SidebarRow("sessions", "⧉", "Sessions", state.activeRow == "sessions", actions.goto)
         }
+        // B15 playground: gated by the ADMIN role (Sidebar.svelte:486-487 —
+        // `$user?.role === 'admin'`), NOT a config flag. Hidden for non-admins
+        // exactly like every capability gate.
+        if (state.userRole == "admin" && "playground" !in state.hiddenRows) {
+            SidebarRow("playground", "▶", "Playground", state.activeRow == "playground", actions.goto)
+        }
         // B2 activity feed: NO config gate — the router is always mounted
         // (main.py:807); only the user's visibility toggle hides it.
         if ("activity" !in state.hiddenRows) {

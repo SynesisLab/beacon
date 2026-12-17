@@ -680,3 +680,30 @@ exercised and fixture-tested. Channel messages (B10 interactions):
 — `action_id` chips POST the interaction via `SurfaceWriteViewModel.interact`
 and refetch the channel (the reply may create a channel-visible message),
 `url` chips open the browser.
+
+## Sessions (2026-12-17, gap-analysis Phase 6 B11)
+
+Wire proof verified against the open-webui clone (v0.14.0 line) at
+/home/deck/open-webui; every Beacon delta below cites these lines.
+
+| Item | Evidence | file:line |
+| --- | --- | --- |
+| Mount + gate | the sessions router RIDES the auths router (`include_router(sessions.router, prefix='/sessions')`), auths mounts at `/api/v1/auths` — so every route lives under `/api/v1/auths/sessions`; gate `features.auth_sessions` is HARDCODED True on v0.14.0+ (pre-0.14 servers omit the key → null → row hidden) | auths.py:93; main.py:802, :2497 |
+| List | `GET /auths/sessions` → BARE list of LIVE sessions, newest first; only rows with a `refresh_token_id` AND `expires_at > now` (an expired or never-exchanged login request never appears) | routers/sessions.py:263-265; models/auth_sessions.py:76-95, :83-84, :86 |
+| Response shape | `{id, created_at, updated_at, expires_at, name}` — `data.name` is the ONLY client-visible field; the `refresh_token_id` and the encrypted token never ride the wire | models/auth_sessions.py:88-94, :92 |
+| Revoke | `DELETE /auths/sessions/{id}` → `{status: true}`; 404 when the session is not the caller's (or already gone) | routers/sessions.py:310-314 |
+| OAuth disconnect | `DELETE /auths/oauth/sessions/{provider}` → `true`; 404 when no session exists for that provider; the provider is a PATH segment that may contain `:` (e.g. `mcp:server-id`) — encoded like the web's `encodeURIComponent` | routers/auths.py:1051-1075; IntegrationsMenu.svelte:795 |
+| Native-client flows | `POST /auths/sessions` (create), `/requests`, `/exchange`, `/refresh`, `/{id}/authorize` — the PKCE loopback sign-in for native clients; Beacon signs in with a plain token today, so these ride the API layer for the wire tests but the surface only lists + revokes | routers/sessions.py:144-155, :157, :174, :214, :276 |
+| TIMESTAMP NOTE | `created_at`/`updated_at`/`expires_at` are epoch SECONDS (`int(time.time())`) — epochToMillis normalizes by magnitude (unlike the ns apps/calendar surfaces) | models/auth_sessions.py:47 |
+
+Beacon deltas: `core/api/SessionsApis.kt` — list / revoke / deleteOAuthSession
+(BARE bodies; the provider path segment is URLEncoder-encoded). The native-client
+sign-in flows (create/requests/exchange/refresh/authorize) stay on the wire for
+fixture tests; the mobile surface only lists + revokes.
+`feature/surfaces/SessionsScreen.kt` — `SessionsViewModel` + surface gated by
+`features.auth_sessions` (main.py:2497) with a sidebar/rail row + per-row
+visibility toggle; rows show the client-chosen name (blank → "Unnamed session"),
+the created · expiry status line (relative under a week, localized date past it),
+and a Revoke action that DELETEs the session and drops the row. Pure rules
+tested: the relative-time branches with a pinned clock, the blank-name fallback,
+and the status-line join.

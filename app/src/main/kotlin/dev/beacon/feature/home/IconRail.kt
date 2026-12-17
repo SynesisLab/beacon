@@ -146,6 +146,7 @@ fun IconRail(
             if (state.teamsGate && "teams" !in state.hiddenRows) RailItem("teams", "⊞", state.activeRow == "teams", "Teams") { actions.goto("teams") }
             if (state.notificationsGate && "notifications" !in state.hiddenRows) RailItem("notifications", "⚑", state.activeRow == "notifications", "Notifications") { actions.goto("notifications") }
             if (state.appsGate && "apps" !in state.hiddenRows) RailItem("apps", "⊙", state.activeRow == "apps", "Apps") { actions.goto("apps") }
+            if (state.sessionsGate && "sessions" !in state.hiddenRows) RailItem("sessions", "⧉", state.activeRow == "sessions", "Sessions") { actions.goto("sessions") }
             // Settings has NO rail item — it opens from the identity avatar.
 
             Spacer(Modifier.weight(1f))

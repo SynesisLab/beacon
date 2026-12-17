@@ -192,6 +192,7 @@ private fun BeaconNavHost(
                 teamsGate = gateUi.teamsGate,
                 notificationsGate = gateUi.notificationsGate,
                 appsGate = gateUi.appsGate,
+                sessionsGate = gateUi.sessionsGate,
                 userName = snapshot.userName,
                 userEmail = snapshot.signedInEmail,
                 userRole = snapshot.userRole,
@@ -213,6 +214,7 @@ private fun BeaconNavHost(
                     "surface/activity" -> "activity"
                     "surface/notifications" -> "notifications"
                     "surface/apps" -> "apps"
+                    "surface/sessions" -> "sessions"
                     else -> "chats"
                 },
             )
@@ -930,6 +932,23 @@ private fun SurfaceRoute(
                 ui = appsUi,
                 onBack = onBack,
                 onRefresh = appsVm::refresh,
+            )
+        }
+        "sessions" -> {
+            // B11 session management: gated by features.auth_sessions
+            // (main.py:2497; hardcoded True on v0.14.0+, omitted pre-0.14).
+            // Own VM; resume re-syncs the list. Revoke DELETEs the session —
+            // the next call with its token 401s and the device signs out.
+            val sessionsVm: dev.beacon.feature.surfaces.SessionsViewModel = hiltViewModel()
+            val sessionsUi = sessionsVm.state.collectAsStateWithLifecycle().value
+            androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+                sessionsVm.load()
+                onPauseOrDispose { }
+            }
+            dev.beacon.feature.surfaces.SessionsScreen(
+                ui = sessionsUi,
+                onBack = onBack,
+                onRevoke = sessionsVm::revoke,
             )
         }
         "memories" -> dev.beacon.feature.surfaces.MemoriesScreen(

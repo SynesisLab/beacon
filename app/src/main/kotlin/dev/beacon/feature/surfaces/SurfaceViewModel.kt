@@ -78,6 +78,10 @@ data class LoaderState(
      *  gates the Apps row + route. Every route 404s while off
      *  (routers/apps.py:47-48). */
     val appsGate: Boolean = false,
+    /** auth_sessions (main.py:2497) — gates the Sessions row + route.
+     *  HARDCODED True on v0.14.0+; pre-0.14 servers omit the key (schema
+     *  velocity → null → row hidden). */
+    val sessionsGate: Boolean = false,
     /** Per-user workspace permission `skills` — NOT a config flag: the session
      *  payload carries it (auths.py:256); gates the Workspace Skills section
      *  exactly like the web (Workspace.svelte:56). */
@@ -135,6 +139,7 @@ class WorkspaceApisLoader @Inject constructor(
                         teamsGate = features?.enable_teams == true,
                         notificationsGate = features?.enable_notifications == true,
                         appsGate = features?.enable_apps == true,
+                        sessionsGate = features?.auth_sessions == true,
                     )
                 } catch (_: Exception) {
                 }

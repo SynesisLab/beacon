@@ -192,6 +192,7 @@ fun SettingsScreen(
                 "activity" to "Activity",
                 "notifications" to "Notifications",
                 "apps" to "Apps",
+                "sessions" to "Sessions",
                 // "settings" is not toggleable — the nav row never hides
                 // (Settings opens from the identity bar above the list).
             ).forEach { (key, label) ->

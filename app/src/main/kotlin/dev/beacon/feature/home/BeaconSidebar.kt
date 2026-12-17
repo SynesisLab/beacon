@@ -69,6 +69,9 @@ data class SidebarState(
     /** apps.enable gate for the Apps nav row (hidden when false —
      *  main.py:2534; server default FALSE, config.py:2156). */
     val appsGate: Boolean = false,
+    /** auth_sessions gate for the Sessions nav row (hidden when false —
+     *  main.py:2497; hardcoded True on v0.14.0+, omitted pre-0.14). */
+    val sessionsGate: Boolean = false,
     val userName: String? = null,
     val userEmail: String? = null,
     val userRole: String? = null,
@@ -190,6 +193,12 @@ fun BeaconSidebar(
         // exposes it. Read-only list (admin management lives on the web).
         if (state.appsGate && "apps" !in state.hiddenRows) {
             SidebarRow("apps", "⊙", "Apps", state.activeRow == "apps", actions.goto)
+        }
+        // B11 session management: gated by features.auth_sessions (main.py:2497;
+        // hardcoded True on v0.14.0+, omitted pre-0.14) — hidden unless the
+        // server exposes it. Lists + revokes the renewable human sessions.
+        if (state.sessionsGate && "sessions" !in state.hiddenRows) {
+            SidebarRow("sessions", "⧉", "Sessions", state.activeRow == "sessions", actions.goto)
         }
         // B2 activity feed: NO config gate — the router is always mounted
         // (main.py:807); only the user's visibility toggle hides it.

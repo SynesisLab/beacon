@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Comment
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -161,6 +162,10 @@ fun ChatScreen(
     posture: dev.beacon.feature.home.PostureState = dev.beacon.feature.home.PostureState.PHONE,
     /** v4 §2.4: non-null in book ≥840dp — ⤢ on a card docks it into the companion pane. */
     onDockCard: ((dev.beacon.core.render.ChatPart.HtmlCard) -> Unit)? = null,
+    /** B8 comments (gap-analysis): non-null ONLY when the server gates them
+     *  (features.enable_comments, main.py:2542) AND the chat exists — the
+     *  topbar action then opens the comments overlay over the chat. */
+    onOpenComments: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
@@ -401,6 +406,17 @@ fun ChatScreen(
                     }
                 },
                 actions = {
+                    // B8 comments: gated by the caller (features.enable_comments
+                    // + an existing chat) — the button VANISHES without them.
+                    onOpenComments?.let { openComments ->
+                        IconButton(onClick = openComments) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Comment,
+                                contentDescription = "Comments",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                     // Temp chat: the dashed ghost (coral when temporary).
                     IconButton(onClick = actions.onToggleTemp) {
                         Icon(

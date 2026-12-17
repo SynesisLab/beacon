@@ -1141,6 +1141,14 @@ private fun BeaconChatSurface(
     }
     val chatUiState = vm.ui.collectAsStateWithLifecycle().value
 
+    // B8 comments: gated by features.enable_comments (main.py:2542, default
+    // FALSE — config.py:2196) AND a real chat; the overlay rides resource_type
+    // "chat" like the web's chat tab (Tabs.svelte:2453).
+    val commentsVm: dev.beacon.feature.comments.CommentsViewModel = hiltViewModel()
+    val commentsUi by commentsVm.ui.collectAsStateWithLifecycle()
+    var commentsOpen by androidx.compose.runtime.remember { mutableStateOf(false) }
+    val commentsGate = chatUiState.featuresGate?.enable_comments == true && chatUiState.engine.chatId != null
+
     // v4 §2.3b/§2.4 layout: docked → Row[thread | divider | companion pane].
     // The Row is always present (thread takes weight 1 when nothing is docked)
     // so the chat area is never conditionally skipped.
@@ -1229,6 +1237,7 @@ private fun BeaconChatSurface(
                 pickerOpen = false
             },
             onSetDefault = { id -> vm.chooseModel(id) },
+            onOpenComments = if (commentsGate) ({ commentsOpen = true }) else null,
         )
         // display_file auto-open (terminal:display_file, the web's
         // displayFileHandler parity): navigate to the native viewer once the
@@ -1289,6 +1298,21 @@ private fun BeaconChatSurface(
                 modifier = Modifier
                     .align(androidx.compose.ui.Alignment.TopCenter)
                     .statusBarsPadding(),
+            )
+        }
+        // B8 comments overlay — full-screen Box child (material3 1.4 has no
+        // Dialog); binds to the CURRENT chat on every resource change, so
+        // navigating chats while open re-syncs instead of showing stale rows.
+        if (commentsOpen) {
+            val commentsChatId = chatUiState.engine.chatId
+            androidx.compose.runtime.LaunchedEffect(commentsChatId) {
+                if (commentsChatId != null) commentsVm.bind("chat", commentsChatId)
+            }
+            dev.beacon.feature.comments.CommentsPanel(
+                ui = commentsUi,
+                vm = commentsVm,
+                onClose = { commentsOpen = false },
+                modifier = Modifier.align(androidx.compose.ui.Alignment.TopStart),
             )
         }
     } // chat area Box

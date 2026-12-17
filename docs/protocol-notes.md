@@ -577,3 +577,36 @@ velocity renders instead of crashing). NO config gate — the row is always
 visible, only the user's Settings→Sidebar toggle hides it (same rule as the
 Chats row). The route is `surface/activity` and refreshes on resume like the
 other surfaces.
+
+## Comments (2026-12-17, gap-analysis Phase 6 B8)
+
+Wire proof verified against the open-webui clone (v0.14.0 line) at
+/home/deck/open-webui; every Beacon delta below cites these lines.
+
+| Item | Evidence | file:line |
+| --- | --- | --- |
+| Mount + gate | comments router mounted at `/api/v1/comments`; gate `comments.enable` (default FALSE) surfaces as `features.enable_comments` in `/api/config` | main.py:811, :2423, :2542; config.py:2196 |
+| Resource types | `ResourceType = model/knowledge/prompt/skill/tool/note/chat/task` | models/comments.py:12 |
+| List | `GET /?resource_type=&resource_id=&cursor=&limit=&anchored=` → `{items, next_cursor, total}`; `limit` 1..50 (default 20); cursor is opaque `"<created_at_ns>:<id>"` | routers/comments.py:146-170 |
+| Context | `GET /context?resource_type=&resource_id=` → `{resource_type, resource_id, title}`; title falls back name → id | routers/comments.py:74-83; utils/comments.py:98-104 |
+| Mentions | `GET /mentions?…&query=` → BARE `[{id, name}]`, capped at 20, each candidate re-checked for resource visibility | routers/comments.py:85-119 |
+| Create | `POST /` CommentForm{content*, temp_id?, resource_type*, resource_id*, target_type?, target_id?, anchor?} → the comment; temp_id is a caller UUID echoed as the id and de-duplicated (409 on collision); rate-limit 30/60 | routers/comments.py:33-37, :171-222 |
+| Replies | `GET /{id}/replies` → `{items, next_cursor}` (limit ≤100; 422 when the id is itself a reply); `POST /{id}/replies` CommentReplyForm{content*, temp_id?, reply_to_id?}; reply_to_id must reference the starting comment or one of its replies else 422 | routers/comments.py:233-246, :248-306, :279-281 |
+| Edit | `PATCH /{id}` CommentUpdateForm{content*, etag*} → the comment; author-only (403), stale etag 409 | routers/comments.py:308-351, :326-327 |
+| Delete | `DELETE /{id}?etag=` → BARE bool; author/resource-owner/admin (403), stale etag 409. SOFT delete: user_id nulled and content emptied, but the row survives so replies and quotes stay mounted (:369-377) | routers/comments.py:353-388, :365-366 |
+| Reactions | `PUT /{id}/reactions` ReactionForm{name} → BARE bool (re-reacting the same name idempotent); `DELETE /{id}/reactions?name=` → BARE bool; name is any 1..100-char string | routers/comments.py:390-441, :404-409 |
+| Comment row | every Comment column + `etag` (= str(updated_at), the edit/delete token) + `user{id,name,profile_image_url}|null` + `reply_count` + `latest_reply_at` + `reactions[{name,count,reacted}]` (reacted = the CALLER's) + `can_edit` + `can_delete` | models/comments.py:89-138, :117, :120-127 |
+| TIMESTAMP NOTE | created_at/updated_at/deleted_at/latest_reply_at are all NANoseconds (`time.time_ns()`) — `epochToMillis` normalizes by magnitude | routers/comments.py:182, :276, :363 |
+| Live | socket `events` frame `comments:changed {resource_type, resource_id}` — Beacon does not fold it yet; the panel re-syncs on bind/refresh | (web parity only) |
+
+Beacon deltas: `core/api/CommentsApis.kt` (all routes; BARE bodies, no
+`{data}` wrapper; etag kept per row and replayed verbatim).
+`feature/comments/CommentsPanel.kt` — `CommentsViewModel` + panel gated by
+`features.enable_comments` AND an existing chat; the chat topbar 💬 action
+opens a full-screen overlay bound to `resource_type "chat"` (the web embeds
+the same panel in chat tabs, Tabs.svelte:2453; Task.svelte:344 is the
+`"task"` twin). Rules are pure and tested: soft-delete rows read
+"(deleted)" instead of vanishing, reaction chips are optimistic ±1 with a
+silent re-sync correction, relative time normalizes ns→ms. Edit sends the
+etag in the FORM body; delete/reactions send it as a QUERY param — the
+server mixes them deliberately (:326-327 vs :365-366).

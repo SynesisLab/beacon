@@ -69,6 +69,7 @@ key, recovery codes) → model pick.
 - Title/tags/context: room events (below) + `GET /api/v1/chats/{id}` `context_usage` → context meter
 - Composer: chips (Web/Image/Code) from the defaults chain (`GET /api/v1/users/user/settings` → `defaultFeatureIds` own → `GET /api/v1/configs/models/defaults` → model caps; `OwuiApi.userSettings/globalDefaultFeatureIds`); mic → `core/speech/VoiceInput.kt` (`POST /api/v1/audio/transcriptions`, AudioApi.kt:87); TTS `core/speech/TtsPlayer.kt` (`POST /api/v1/audio/speech`, `GET /api/v1/audio/models`)
 - Files/attachments: `core/data/UploadQueue.kt` + `FilesApi` (`GET /api/v1/files/?process=`, `GET /api/v1/files/{id}/content`, display_file instances → `FileViewerScreen`)
+- Comments (B8): 💬 topbar action gated by `features.enable_comments` (main.py:2542, default FALSE config.py:2196) AND an existing chat → full-screen `CommentsPanel` overlay bound to `resource_type "chat"` (web parity: the same panel is embedded in chat tabs, Tabs.svelte:2453). Threads/replies with quote, etag-guarded edit/delete, optimistic reactions (`CommentsApis`, `feature/comments/`; proofs: protocol-notes §Comments)
 
 ### Rendering pipeline (§4 contract)
 
@@ -172,6 +173,7 @@ Messages: `GET,POST /api/v1/chats/{id}`, `POST …/messages/{messageId}` (edit),
 Chats: `GET /api/v1/chats/?page=N`, `/pinned`, `POST /new`, `DELETE /{id}`, `/{id}/pin|archive|share`, `GET /chats/folder/{id}`
 Files: `GET /api/v1/files/?page=1&content=false`, `/?process=`, `GET /{id}/content`
 Audio: `GET /api/v1/audio/models`, `POST /speech`, `POST /transcriptions`
+Comments (gated `enable_comments`): `GET /api/v1/comments/` (list), `POST /`, `/context`, `/mentions`, `/{id}` (edit), `/{id}/replies` (list+post), `/{id}/reactions` (PUT react / DELETE unreact)
 Workspaces: folders / notes / channels / memories / prompts / tools / knowledge (§4 table)
 Sockets: `wss://…/ws/socket.io` (websocket-only) — rooms `events:chat`, `events:channel` (+user-join); `event_call` execute → sandbox
 

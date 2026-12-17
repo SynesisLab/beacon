@@ -46,8 +46,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.lifecycle.HiltViewModel
-import dev.beacon.core.api.TerminalsApi
-import dev.beacon.core.api.TsFileEntry
+import dev.beacon.core.api.MachinesApi
+import dev.beacon.core.api.MachineFileEntry
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -58,24 +58,25 @@ import javax.inject.Inject
  * implementation; GPL read): the current-path card with go-up, the listing
  * card with file/folder rows + per-row menus (preview / download / rename /
  * delete), create-folder FAB, and the SAF upload. Terminal servers ride the
- * OWUI proxy (/api/v1/terminals/…).
+ * OWUI proxy (/api/v1/machines/… on v0.14.0+; /api/v1/terminals/… before —
+ * MachinesApi probes which one the server speaks).
  */
 data class TerminalUi(
     val busy: Boolean = true,
     val error: String? = null,
-    val servers: List<dev.beacon.core.api.TerminalServer> = emptyList(),
+    val servers: List<dev.beacon.core.api.Machine> = emptyList(),
     val serverId: String? = null,
     val cwd: String = "/",
-    val entries: List<TsFileEntry> = emptyList(),
+    val entries: List<MachineFileEntry> = emptyList(),
     val previewTitle: String? = null,
     val previewText: String? = null,
     val dialog: String = "", // none | newfolder | rename
-    val renameFor: TsFileEntry? = null,
+    val renameFor: MachineFileEntry? = null,
 )
 
 @HiltViewModel
 class TerminalViewModel @Inject constructor(
-    private val api: TerminalsApi,
+    private val api: MachinesApi,
 ) : ViewModel() {
     private val _ui = MutableStateFlow(TerminalUi())
     var ui: StateFlow<TerminalUi> = _ui
@@ -138,7 +139,7 @@ class TerminalViewModel @Inject constructor(
      * Entries carry only a name (+type) — full paths compose from the cwd
      * (TerminalFile has NO path field; web parity, index.ts:34-40).
      */
-    private fun pathFor(entry: TsFileEntry): String =
+    private fun pathFor(entry: MachineFileEntry): String =
         joinPath(_ui.value.cwd, entry.name, entry.isDirectory)
 
     private fun joinPath(dir: String, name: String, isDir: Boolean = false): String {
@@ -147,7 +148,7 @@ class TerminalViewModel @Inject constructor(
         return if (isDir) "$joined/" else joined
     }
 
-    fun openEntry(entry: TsFileEntry) {
+    fun openEntry(entry: MachineFileEntry) {
         val serverId = _ui.value.serverId ?: return
         if (entry.isDirectory) {
             loadDirectory(serverId, pathFor(entry))
@@ -160,7 +161,7 @@ class TerminalViewModel @Inject constructor(
         val (path, name) = ref
         val read = runCatching { api.read(serverId, path) }.getOrNull()
         when (read) {
-            is dev.beacon.core.api.TsRead.Text ->
+            is dev.beacon.core.api.MachineRead.Text ->
                 _ui.value = _ui.value.copy(previewTitle = name, previewText = read.text)
             else ->
                 _ui.value = _ui.value.copy(error = "This file isn't text; use Download.")
@@ -168,15 +169,15 @@ class TerminalViewModel @Inject constructor(
     }
 
     /** Row-menu Preview: the path composes here (entries are cwd-relative). */
-    fun previewFile(serverId: String, entry: TsFileEntry) =
+    fun previewFile(serverId: String, entry: MachineFileEntry) =
         preview(serverId, pathFor(entry) to entry.name)
 
     fun dismissPreview() { _ui.value = _ui.value.copy(previewTitle = null, previewText = null) }
 
-    fun download(serverId: String, entry: TsFileEntry, onSave: (ByteArray, String) -> Unit) =
+    fun download(serverId: String, entry: MachineFileEntry, onSave: (ByteArray, String) -> Unit) =
         viewModelScope.launch {
             runCatching { api.view(serverId, pathFor(entry)) }.getOrNull()?.let { (name, read) ->
-                (read as? dev.beacon.core.api.TsRead.Raw)?.let { onSave(it.bytes, name) }
+                (read as? dev.beacon.core.api.MachineRead.Raw)?.let { onSave(it.bytes, name) }
             }
         }
 
@@ -185,7 +186,7 @@ class TerminalViewModel @Inject constructor(
         loadDirectory(serverId, _ui.value.cwd)
     }
 
-    fun rename(serverId: String, entry: TsFileEntry, newName: String) = viewModelScope.launch {
+    fun rename(serverId: String, entry: MachineFileEntry, newName: String) = viewModelScope.launch {
         val slash = if (entry.isDirectory) "/" else ""
         runCatching {
             api.move(serverId, pathFor(entry).trimEnd('/'), joinPath(_ui.value.cwd, newName) + slash)
@@ -193,7 +194,7 @@ class TerminalViewModel @Inject constructor(
         loadDirectory(serverId, _ui.value.cwd)
     }
 
-    fun delete(serverId: String, entry: TsFileEntry) = viewModelScope.launch {
+    fun delete(serverId: String, entry: MachineFileEntry) = viewModelScope.launch {
         runCatching { api.delete(serverId, pathFor(entry)) }
         loadDirectory(serverId, _ui.value.cwd)
     }
@@ -204,7 +205,7 @@ class TerminalViewModel @Inject constructor(
     }
 
     fun markServer(serverId: String) { _ui.value = _ui.value.copy(serverId = serverId) }
-    fun openDialog(kind: String, entry: TsFileEntry? = null) {
+    fun openDialog(kind: String, entry: MachineFileEntry? = null) {
         _ui.value = _ui.value.copy(dialog = kind, renameFor = entry)
     }
     fun closeDialog() { _ui.value = _ui.value.copy(dialog = "none", renameFor = null) }
@@ -215,7 +216,7 @@ class TerminalViewModel @Inject constructor(
 
 /** Sizes in the human form; dates as the local short date (epoch normalizer
  *  shares the §17 magnitude rule — upstream units uncertain, display-only). */
-fun TsFileEntry.subtitle(): String {
+fun MachineFileEntry.subtitle(): String {
     val size = when {
         size == null -> ""
         size < 1024L -> "$size B"

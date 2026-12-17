@@ -90,6 +90,15 @@ visibility toggles. See `docs/feature-map.md` for the full surface → wire map 
   (`[{type:'input_text', text:"<result>"}]`) — unwrap before parsing tool results.
 - Timestamps from the server are epoch **seconds**; normalize to millis at every boundary.
 - Surface clips to shape: bubble padding must ≥ corner radius or text clips at corners.
-- `/api/v1/terminals//` (double slash) falls into the SPA history fallback and returns
-  200 HTML — always single-slash; terminal entries have no `path` field (compose
-  cwd+name); upload uses a `?directory=` query, not a header.
+- v0.14.0 renamed the surface terminals → machines: `/api/v1/machines/` (the old
+  `/api/v1/terminals/` prefix is NOT mounted — it falls into the SPA history
+  fallback and returns 200 HTML). Beacon probes the prefix once by Content-Type.
+  Double slashes (`/machines//id`) re-trigger the same trap — always single-slash;
+  machine entries have no `path` field (compose cwd+name); upload uses a
+  `?directory=` query, not a header. Completion attach sends BOTH `machine_id`
+  and `terminal_id` (the server keeps the present current key — old and new
+  servers both work).
+- Kotlin block comments NEST: a `/*` inside a KDoc (e.g. `` `files/*` ``) opens a
+  second level, so the closing `*/` leaves the outer comment open and silently
+  swallows the rest of the file — KSP then reports "could not be resolved" for
+  the injected type. Never write `/*` inside a `/**` block.

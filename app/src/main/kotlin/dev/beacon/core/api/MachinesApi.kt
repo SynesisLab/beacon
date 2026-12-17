@@ -19,16 +19,27 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** A machine (formerly "terminal server"). v0.14.0 rows carry template/scope/
+ *  config beyond the old shape (routers/machines.py:545-557):
+ *  `{id, url, name, template_id?, scope?, config:{chat_uploads}}`. `url` is
+ *  "" for OWNED (managed/local) machines — never assume a direct URL. */
 @Serializable
-data class TerminalServer(val id: String, val url: String = "", val name: String = "")
+data class Machine(
+    val id: String,
+    val url: String = "",
+    val name: String = "",
+    val template_id: String? = null,
+    val scope: String? = null,
+    val config: JsonObject? = null,
+)
 
-/** FileEntry (terminal upstream; src/lib/apis/terminal/index.ts:34-40):
+/** MachineFileEntry (machine-server upstream; src/lib/apis/machines/index.ts):
  *  {name, type:'file'|'directory', size?, modified?, writable?} — NO path
  *  field; the client composes full paths from the cwd (web does the same).
  *  `modified` is a FRACTIONAL epoch-seconds float on the live server
  *  (1777343786.2236419, device round 2026-11-03) → Double? + truncate. */
 @Serializable
-data class TsFileEntry(
+data class MachineFileEntry(
     val name: String,
     val type: String = "file",
     val size: Long? = null,
@@ -40,39 +51,80 @@ data class TsFileEntry(
 }
 
 @Serializable
-data class TsPort(val port: Int, val pid: Int? = null, val process: String? = null)
+data class MachinePort(val port: Int, val pid: Int? = null, val process: String? = null)
 
 /** A read: decoded text ({content: …}) or raw bytes with a mime type. */
-sealed interface TsRead {
-    data class Text(val text: String) : TsRead
-    data class Raw(val bytes: ByteArray, val mime: String) : TsRead
+sealed interface MachineRead {
+    data class Text(val text: String) : MachineRead
+    data class Raw(val bytes: ByteArray, val mime: String) : MachineRead
 }
 
-/** Terminal-server FILES surface — server parity, original implementation
- *  (GPL: behavior read as spec, code ours). Calls ride the OWUI proxy
- *  /api/v1/terminals/{server}/… (routers/terminals.py:112+). */
+/**
+ * Machine FILES surface — server parity, original implementation (GPL:
+ * behavior read as spec, code ours).
+ *
+ * v0.14.0 moved the router from `/api/v1/terminals/` to `/api/v1/machines/`
+ * (main.py:835; the old prefix is NOT mounted — it falls into the SPA history
+ * fallback and answers 200 HTML). Pre-0.14 servers speak the old prefix only.
+ * [prefix] probes ONCE by Content-Type (never by status alone — the wrong
+ * prefix still answers 200) and caches the winner for the process lifetime.
+ *
+ * Behind the prefix, every files/ verb (list, read, view, upload, …) rides the
+ * catch-all proxy (machines.py:589 `/{server_id}/{path:path}`) with shapes
+ * UNCHANGED from the old terminals router (docs/protocol-notes.md §Terminal
+ * proxy correction).
+ */
 @Singleton
-class TerminalsApi @Inject constructor(
+class MachinesApi @Inject constructor(
     private val client: OkHttpClient,
     private val json: Json,
     private val source: InstanceSource,
 ) {
     private val jsonBody = "application/json; charset=utf-8".toMediaTypeOrNull()
 
-    private fun url(serverId: String, path: String, query: String = ""): Request.Builder {
+    /** Probed once: "/api/v1/machines/" (v0.14.0+) or "/api/v1/terminals/". */
+    @Volatile
+    private var resolvedPrefix: String? = null
+
+    private suspend fun prefix(): String = withContext(Dispatchers.IO) {
+        resolvedPrefix?.let { return@withContext it }
         val base = source.instanceUrl() ?: throw OwuiApiException(0, null, "No connected instance")
-        return Request.Builder().url(joinUrl(base, "/api/v1/terminals/$serverId/$path$query"))
+        // New name first; a server that doesn't mount it answers 200 HTML via
+        // the SPA fallback (device evidence 2026-11-03), so probe by Content-Type.
+        for (candidate in listOf("/api/v1/machines/", "/api/v1/terminals/")) {
+            val response = client.newCall(Request.Builder().url(joinUrl(base, candidate)).get().build())
+                .await()
+            response.use { r ->
+                val contentType = r.header("Content-Type").orEmpty()
+                if (r.isSuccessful && contentType.contains("application/json")) {
+                    resolvedPrefix = candidate
+                    return@withContext candidate
+                }
+            }
+        }
+        throw OwuiApiException(
+            0, null,
+            "Neither /api/v1/machines/ nor /api/v1/terminals/ is served by this instance",
+        )
     }
 
-    suspend fun servers(): List<TerminalServer> = withContext(Dispatchers.IO) {
-        // The "/" route ONLY: `url("", "")` used to build /api/v1/terminals//
-        // — the double slash misses the router, falls into the SPA
-        // history-fallback, and a 200 HTML page masked as a decode error
-        // (2026-11-03 device log).
+    private suspend fun url(serverId: String, path: String, query: String = ""): Request.Builder {
         val base = source.instanceUrl() ?: throw OwuiApiException(0, null, "No connected instance")
-        client.newCall(Request.Builder().url(joinUrl(base, "/api/v1/terminals/")).get().build())
+        // trimEnd: the cached prefix carries a trailing slash for the LIST
+        // route; appending "/$serverId" without trimming would build the
+        // SPA-fallback double slash (machines//m-1/…).
+        return Request.Builder().url(joinUrl(base, "${prefix().trimEnd('/')}/$serverId/$path$query"))
+    }
+
+    suspend fun servers(): List<Machine> = withContext(Dispatchers.IO) {
+        // The "/" route ONLY: a bare prefix builds /api/v1/machines// — the
+        // double slash misses the router, falls into the SPA history-fallback,
+        // and a 200 HTML page masked as a decode error (2026-11-03 device log).
+        val p = prefix()
+        val base = source.instanceUrl() ?: throw OwuiApiException(0, null, "No connected instance")
+        client.newCall(Request.Builder().url(joinUrl(base, p)).get().build())
             .await().decodeJson(
-                ListSerializer(TerminalServer.serializer()), json,
+                ListSerializer(Machine.serializer()), json,
             )
     }
 
@@ -92,7 +144,7 @@ class TerminalsApi @Inject constructor(
         ).await().use { }
     }
 
-    suspend fun list(serverId: String, directory: String): List<TsFileEntry> = withContext(Dispatchers.IO) {
+    suspend fun list(serverId: String, directory: String): List<MachineFileEntry> = withContext(Dispatchers.IO) {
         client.newCall(url(serverId, "files/list", "?directory=" + Uri.encode(directory)).get().build())
             .await().use { r ->
                 if (!r.isSuccessful) return@withContext emptyList()
@@ -100,29 +152,29 @@ class TerminalsApi @Inject constructor(
                     ?: return@withContext emptyList()
                 val items = (obj["items"] ?: obj["entries"]) as? kotlinx.serialization.json.JsonArray
                     ?: return@withContext emptyList()
-                json.decodeFromJsonElement(ListSerializer(TsFileEntry.serializer()), items)
+                json.decodeFromJsonElement(ListSerializer(MachineFileEntry.serializer()), items)
             }
     }
 
-    suspend fun read(serverId: String, path: String): TsRead? = withContext(Dispatchers.IO) {
+    suspend fun read(serverId: String, path: String): MachineRead? = withContext(Dispatchers.IO) {
         client.newCall(url(serverId, "files/read", "?path=" + Uri.encode(path)).get().build()).await().use { r ->
             if (!r.isSuccessful) return@withContext null
             val mime = r.header("Content-Type") ?: "application/octet-stream"
             if (mime.contains("application/json")) {
                 val obj = json.parseToJsonElement(r.body?.string().orEmpty()) as? JsonObject
-                TsRead.Text(obj?.get("content")?.let { (it as? JsonPrimitive)?.content }.orEmpty())
+                MachineRead.Text(obj?.get("content")?.let { (it as? JsonPrimitive)?.content }.orEmpty())
             } else {
-                TsRead.Raw(r.body?.bytes() ?: ByteArray(0), mime)
+                MachineRead.Raw(r.body?.bytes() ?: ByteArray(0), mime)
             }
         }
     }
 
-    suspend fun view(serverId: String, path: String): Pair<String, TsRead>? = withContext(Dispatchers.IO) {
+    suspend fun view(serverId: String, path: String): Pair<String, MachineRead>? = withContext(Dispatchers.IO) {
         client.newCall(url(serverId, "files/view", "?path=" + Uri.encode(path)).get().build()).await().use { r ->
             if (!r.isSuccessful) return@withContext null
             val name = Regex("filename=\"?([^\";]+)\"?").find(r.header("Content-Disposition").orEmpty())
                 ?.groupValues?.get(1) ?: path.substringAfterLast('/')
-            name to TsRead.Raw(r.body?.bytes() ?: ByteArray(0), r.header("Content-Type") ?: "application/octet-stream")
+            name to MachineRead.Raw(r.body?.bytes() ?: ByteArray(0), r.header("Content-Type") ?: "application/octet-stream")
         }
     }
 
@@ -165,14 +217,14 @@ class TerminalsApi @Inject constructor(
         ).await().use { it.isSuccessful }
     }
 
-    suspend fun ports(serverId: String): List<TsPort> = withContext(Dispatchers.IO) {
+    suspend fun ports(serverId: String): List<MachinePort> = withContext(Dispatchers.IO) {
         client.newCall(url(serverId, "ports").get().build()).await().use { r ->
             if (!r.isSuccessful) return@withContext emptyList()
             val obj = json.parseToJsonElement(r.body?.string().orEmpty()) as? JsonObject
                 ?: return@withContext emptyList()
             val items = obj["ports"] as? kotlinx.serialization.json.JsonArray
                 ?: return@withContext emptyList()
-            json.decodeFromJsonElement(ListSerializer(TsPort.serializer()), items)
+            json.decodeFromJsonElement(ListSerializer(MachinePort.serializer()), items)
         }
     }
 }

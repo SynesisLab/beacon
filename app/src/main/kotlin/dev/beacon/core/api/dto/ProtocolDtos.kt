@@ -89,7 +89,15 @@ data class Features(
     val enable_tools: Boolean? = null,
     val enable_functions: Boolean? = null,
     val enable_tool_servers: Boolean? = null,
-)
+    /** v0.14.0+ (main.py:2526-2527): STRICTER than enable_tool_servers —
+     *  also requires ≥1 enabled machines.connections row. Pre-0.14 servers
+     *  omit it; servers ≥0.14 send BOTH flags (main.py:2525-2527). */
+    val enable_machines: Boolean? = null,
+) {
+    /** Resolved machines/terminal-servers gate: `enable_machines ?: enable_tool_servers`.
+     *  Newer servers' stricter flag wins; older ones fall back to the former name. */
+    val machinesEnabled: Boolean? get() = enable_machines ?: enable_tool_servers
+}
 
 /**
  * POST /api/v1/auths/signin → auths.py:663 (`SigninResult` union,

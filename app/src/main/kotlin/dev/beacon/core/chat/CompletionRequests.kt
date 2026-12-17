@@ -41,10 +41,13 @@ data class CompletionRequest(
     /** Continue: append to this assistant turn (Chat.svelte:4478). */
     val assistant_message_id: String? = null,
     val features: Features = Features(),
-    /** Open Terminal attach (Chat.svelte request body carries `terminal_id`,
-     *  docs/protocol-notes.md §body): the selected terminal server id.
-     *  Null = omitted — no terminal attached. */
+    /** Open Terminal/Machine attach (Chat.svelte:5640 sends `machine_id`;
+     *  pre-0.14 servers read `terminal_id`). The server normalizes either —
+     *  the current key wins even when empty (utils/machines/__init__.py:34-52,
+     *  main.py:1088) — so BOTH ride while attached: 0.13 sees the legacy key,
+     *  0.14+ the current one. Null = omitted (explicitNulls=false). */
     val terminal_id: String? = null,
+    val machine_id: String? = null,
     /** Request `params` — carries `reasoning_effort` (Chat.svelte:4420-4495;
      *  docs/interface-mapping.md). Null = server default. */
     val params: Params? = null,

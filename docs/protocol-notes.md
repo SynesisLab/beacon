@@ -131,6 +131,18 @@ The M4 "memories" item lands gated by `enable_memories`
   no `terminal_server.connections` / group access not granted —
   terminals.py:90-106). The empty-state now names the admin lever.
 
+## Machines migration — v0.14.0 terminals → machines (2026-12-16, gap-analysis Phase 1)
+
+| Topic | Finding | Proof |
+| --- | --- | --- |
+| Router move | `machines.router` mounts at `/api/v1/machines`; the OLD `/api/v1/terminals/` prefix is NOT mounted — it falls into the SPA history fallback and answers **200 HTML** (never probe by status alone; probe by Content-Type) | main.py:835 |
+| Capability gate | v0.14.0 sends BOTH `enable_tool_servers` AND `enable_machines` in `/api/config`; `enable_machines` is STRICTER (also requires ≥1 enabled `machines.connections` row). Pre-0.14 servers send only the former. Beacon resolves `enable_machines ?: enable_tool_servers` | main.py:2525-2527 |
+| Machine list rows | `GET /api/v1/machines/` → `[{id, url, name, template_id?, scope?, config:{chat_uploads}}]`; `url` is `""` for OWNED (managed/local) machines — never assume a direct URL. Enabled-only rows, access-filtered | machines.py:536-557 |
+| Files verbs | Every `files/*` verb rides the catch-all proxy `/{server_id}/{path:path}` — shapes UNCHANGED from the old terminals router (the table above still holds; `modified`/`created` remain fractional epoch-seconds) | machines.py:589; web src/lib/apis/machines/index.ts |
+| Completion attach | The body normalizes `terminal_id` → `machine_id`; a PRESENT current key wins even when empty, so Beacon sends BOTH keys while attached (0.13 reads the legacy one, 0.14+ the current one). Web sends `machine_id` | utils/machines/__init__.py:34-52 (`machine_id_of`); main.py:1088 (`normalize_machine_id`); Chat.svelte:5640 |
+| features.open_terminal | No longer consumed by the v0.14.0 middleware feature gate — Beacon keeps sending it for pre-0.14 parity; visibility is gated by the resolved machines flag instead | main.py:2495-2569 |
+| Client probe | `MachinesApi` probes `/api/v1/machines/` then `/api/v1/terminals/` ONCE by Content-Type (JSON wins; 200 HTML = SPA fallback = not mounted), caches the winner for the process lifetime. Single-slash list route; per-server URLs trimEnd the prefix (the `machines//id` double slash re-triggers the SPA trap) | MachinesApi.kt; MachinesApiPrefixTest |
+
 ## Feature defaults (2026-11-03, models-defaults chain)
 
 | Topic | Finding | Proof |

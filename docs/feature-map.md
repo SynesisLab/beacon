@@ -116,7 +116,7 @@ features flags (ui.* / channels / memories) — hide, don't crash.
 | Channels (gated) | `GET /api/v1/channels/`, `GET /api/v1/channels/{id}/messages` | `POST /api/v1/channels/{id}/messages/post`; live `events:channel` room refetch (`OwuiSocket` + debounced quiet refetch) |
 | Files | `GET /api/v1/files/?page=1&content=false` | open → native viewer / terminal server rows |
 | Workspace | `GET /api/v1/prompts/`, `/tools/`, `/knowledge/` (read-only today; tool-servers listing) | — (model editor = M4+ view-only first) |
-| Terminal | `GET /api/v1/terminals/` (server id) | `read/list/upload` via `TerminalsApi` (`/api/v1/terminals/{id}/{path}?…`, `?directory=` upload query; ALWAYS single-slash) |
+| Terminal/Machines | `GET /api/v1/machines/` on v0.14.0+, `GET /api/v1/terminals/` before (`MachinesApi` probes once by Content-Type, caches the winner) | `read/list/upload` via `MachinesApi` (`/{prefix}/{id}/{path}?…`, `?directory=` upload query; ALWAYS single-slash; attach id rides BOTH `machine_id` + `terminal_id`) |
 
 ## 5. Socket layer (M4-d3)
 
@@ -270,7 +270,7 @@ listed here:
 | Attach Webpage row | URL fetch → upload | FilesApi §3 | M5 |
 | Add to folder row | pick folder for this chat | folders §4 + tree save §3 | live |
 | Web/Image/Code toggles | same flags as 10.2 chips | §3 defaults chain | M3 |
-| Terminal toggle | attach a terminal to the next send; selector picks the server (id rides `terminal_id`, flag rides `features.open_terminal`). Default = model-driven: `capabilities.terminal` / `terminal`-ish `default_feature_ids`, gated by `enable_tool_servers`; mutually exclusive with code interpreter (web MessageInput parity) | `/api/v1/terminals/` for the server list | live |
+| Terminal toggle | attach a machine to the next send; selector picks the machine (id rides BOTH `machine_id` + `terminal_id`, flag rides `features.open_terminal`). Default = model-driven: `capabilities.terminal` / `terminal`-ish `default_feature_ids`, gated by `machinesEnabled` (`enable_machines ?: enable_tool_servers`); mutually exclusive with code interpreter (web MessageInput parity) | `/api/v1/machines/` (or `/api/v1/terminals/` pre-0.14) for the machine list | live |
 
 ### 10.5 Drawer (ChatsDrawer §1)
 
@@ -332,9 +332,9 @@ listed here:
 | segmented [Uploads\|Terminal] | switch pane | files §4 / terminal §4 | live |
 | uploads row tap | open viewer | GET /api/v1/files/{id}/content §1/§3 | live |
 | uploads row ⋯ | open/save/delete | FilesApi §3 | live |
-| **server chip** | pick terminal server | GET /api/v1/terminals/ §4 | live |
+| **machine chip** | pick machine | GET /api/v1/machines/ (or /terminals/ pre-0.14, probed) §4 | live |
 | breadcrumb cwd / ⌃ up / ↻ | navigate list | read/list paths (single-slash!) §4 | live |
-| file row tap | read → viewer | GET /api/v1/terminals/{id}/read §4 | live |
+| file row tap | read → viewer | GET /api/v1/machines/{id}/read (or /terminals/ pre-0.14) §4 | live |
 | file row ⋯ | copy path / open | client | live |
 | **Upload FAB** → Camera/Files sheet | upload to cwd | POST upload `?directory=` §4 | live |
 | FileViewer overflow | save to device / copy path / open terminal | client | live |
@@ -561,7 +561,7 @@ adopts vs. ignores:
 | Memories (gated) CRUD + wipe | /api/v1/memories/* | More ▸ Memories | live |
 | Channels (gated) list/post/live | /api/v1/channels/* + events:channel | More ▸ Channels | live |
 | Files manager | GET /api/v1/files/?page=1&content=false (+delete/open) | Files tab `Uploads` source | live |
-| Terminals list/read/list/upload | /api/v1/terminals/* (single-slash) | Files tab terminal source chips + breadcrumb | live |
+| Machines list/read/upload | /api/v1/machines/* on v0.14.0+, /api/v1/terminals/* before (probed once; single-slash) | Files tab machine source chips + breadcrumb | live |
 | File viewer | file/{id}/{name}/{mime} route | FileViewer (native mime views) | live |
 
 ### 11.7 Ambient / server-provided

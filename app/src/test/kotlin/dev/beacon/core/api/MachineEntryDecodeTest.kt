@@ -12,10 +12,12 @@ import org.junit.Test
  * terminal server round 2026-11-03 (files/list?directory=/home/user) — the
  * entry `modified`/`created` are FRACTIONAL epoch-seconds doubles, which a
  * Long-typed field rejected and killed the whole listing ("Failed to parse
- * literal '1777343786.2236419' as a long value"). TsFileEntry must decode
- * this tolerantly; rows compose cwd+name paths.
+ * literal '1777343786.2236419' as a long value"). MachineFileEntry must decode
+ * this tolerantly; rows compose cwd+name paths. The wire moved from
+ * /api/v1/terminals/ to /api/v1/machines/ in v0.14.0 (main.py:835) but the
+ * files/ entry shapes are UNCHANGED behind the catch-all proxy (machines.py:589).
  */
-class TerminalEntryDecodeTest {
+class MachineEntryDecodeTest {
 
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true }
 
@@ -33,7 +35,7 @@ class TerminalEntryDecodeTest {
     fun `live terminal-server entries decode with fractional modified`() {
         val obj = json.parseToJsonElement(liveEntries) as JsonObject
         val entries = json.decodeFromJsonElement(
-            ListSerializer(TsFileEntry.serializer()), obj["entries"]!!,
+            ListSerializer(MachineFileEntry.serializer()), obj["entries"]!!,
         )
         assertEquals(3, entries.size)
         // The float-second file: readable as epoch millis.
@@ -50,7 +52,7 @@ class TerminalEntryDecodeTest {
     @Test
     fun `directory type drives isDirectory without a path field`() {
         val one = json.parseToJsonElement("""{"name":"open_terminal","type":"directory","writable":true}""")
-        val entry = json.decodeFromJsonElement(TsFileEntry.serializer(), one)
+        val entry = json.decodeFromJsonElement(MachineFileEntry.serializer(), one)
         assertTrue(entry.isDirectory)
         assertEquals("open_terminal", entry.name)
     }

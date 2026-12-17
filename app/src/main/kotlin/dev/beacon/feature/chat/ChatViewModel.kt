@@ -40,7 +40,7 @@ class ChatViewModel @Inject constructor(
     private val session: SessionStore,
     @ApplicationContext private val appContext: Context,
     private val uploads: UploadQueue,
-    private val terminals: dev.beacon.core.api.TerminalsApi,
+    private val terminals: dev.beacon.core.api.MachinesApi,
 ) : ViewModel() {
 
     data class Attachment(
@@ -238,7 +238,7 @@ class ChatViewModel @Inject constructor(
                             if (gate.enable_web_search == true) add("web")
                             if (gate.enable_image_generation == true) add("image")
                             if (gate.enable_code_interpreter == true) add("code")
-                            if (gate.enable_tool_servers == true) add("tool_servers")
+                            if (gate.machinesEnabled == true) add("tool_servers")
                         }
                     },
                 ),
@@ -337,9 +337,9 @@ class ChatViewModel @Inject constructor(
     /** Open Terminal servers + the picked one (⊕ sheet selector). The list is
      *  fetched when the toggle first turns on; failures leave it empty and a
      *  re-toggle retries. */
-    private val terminalServersFlow = MutableStateFlow<List<dev.beacon.core.api.TerminalServer>>(emptyList())
+    private val terminalServersFlow = MutableStateFlow<List<dev.beacon.core.api.Machine>>(emptyList())
     private val selectedTerminalFlow = MutableStateFlow<String?>(null)
-    val terminalServers: StateFlow<List<dev.beacon.core.api.TerminalServer>> = terminalServersFlow
+    val terminalServers: StateFlow<List<dev.beacon.core.api.Machine>> = terminalServersFlow
     val selectedTerminalId: StateFlow<String?> = selectedTerminalFlow
 
     fun toggleOpenTerminal() {
@@ -386,7 +386,7 @@ class ChatViewModel @Inject constructor(
         // entirely (unverified keys never ride default requests), true only
         // when toggled on and the server exposes tool servers.
         val terminalRides = toggles.value.openTerminal &&
-            (configFeaturesFlow.value?.enable_tool_servers ?: true)
+            (configFeaturesFlow.value?.machinesEnabled ?: true)
         return dev.beacon.core.chat.Features(
             web_search = toggles.value.webSearch && (configFeaturesFlow.value?.enable_web_search ?: true),
             image_generation = toggles.value.imageGeneration && (configFeaturesFlow.value?.enable_image_generation ?: true),
@@ -604,7 +604,7 @@ class ChatViewModel @Inject constructor(
                 "web_search" -> f.enable_web_search
                 "image_generation" -> f.enable_image_generation
                 "code_interpreter" -> f.enable_code_interpreter
-                "open_terminal" -> f.enable_tool_servers
+                "open_terminal" -> f.machinesEnabled
                 else -> false
             } } == true
         }
@@ -632,7 +632,7 @@ class ChatViewModel @Inject constructor(
             "model=$modelId own=$own global=$globalDefaultFeatureIds " +
                 "caps=$caps ui=${userSettingsSnapshot?.get("ui")} " +
                 "gate(webSearch=${gate?.enable_web_search},image=${gate?.enable_image_generation}," +
-                "code=${gate?.enable_code_interpreter},toolsrv=${gate?.enable_tool_servers})",
+                "code=${gate?.enable_code_interpreter},toolsrv=${gate?.machinesEnabled})",
         )
         // Open Terminal is FULLY model-driven (user request 2026-11-17):
         // on iff the model's capabilities.default_feature_ids declare the

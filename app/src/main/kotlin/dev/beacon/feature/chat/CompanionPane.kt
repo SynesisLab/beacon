@@ -74,7 +74,7 @@ fun CompanionPane(
     onNext: () -> Unit,
     onClose: () -> Unit,
     filesApi: dev.beacon.core.api.FilesApi,
-    terminalsApi: dev.beacon.core.api.TerminalsApi?,
+    terminalsApi: dev.beacon.core.api.MachinesApi?,
     httpClient: OkHttpClient?,
     instanceUrl: String?,
     iframeCsp: String?,

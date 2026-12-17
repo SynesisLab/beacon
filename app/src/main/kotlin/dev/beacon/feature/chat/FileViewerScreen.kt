@@ -69,7 +69,7 @@ import java.io.File
 @Composable
 fun FileViewerScreen(
     filesApi: FilesApi,
-    terminalsApi: dev.beacon.core.api.TerminalsApi? = null,
+    terminalsApi: dev.beacon.core.api.MachinesApi? = null,
     fileId: String,
     name: String,
     mime: String,
@@ -96,12 +96,12 @@ fun FileViewerScreen(
                     // images cached to disk for the image viewer.
                     if (viewer == dev.beacon.core.render.FileViewer.Image) {
                         val raw = terminals.read(terminalServerId, terminalPath)
-                        val bytes = (raw as? dev.beacon.core.api.TsRead.Raw)?.bytes ?: ByteArray(0)
+                        val bytes = (raw as? dev.beacon.core.api.MachineRead.Raw)?.bytes ?: ByteArray(0)
                         val file = File(File(context.cacheDir, "files"), "terminal-$terminalServerId")
                         file.writeBytes(bytes)
                         file
                     } else {
-                        terminalText = (terminals.read(terminalServerId, terminalPath) as? dev.beacon.core.api.TsRead.Text)?.text
+                        terminalText = (terminals.read(terminalServerId, terminalPath) as? dev.beacon.core.api.MachineRead.Text)?.text
                         null
                     }
                 }

@@ -103,8 +103,12 @@ class CompletionRequestEncodeTest {
             ),
         )
         assertFalse(plain.contains("terminal"))
+        assertFalse(plain.contains("machine_id"))
 
-        // On: features.open_terminal + the selected server's terminal_id.
+        // On: features.open_terminal + the selected machine under BOTH keys —
+        // `machine_id` is the current name (Chat.svelte:5640), `terminal_id`
+        // the legacy one pre-0.14 servers read; the server keeps the current
+        // key when both ride (utils/machines/__init__.py:34-52, main.py:1088).
         val attached = CompletionRequests.encode(
             CompletionRequest(
                 model = "m1",
@@ -112,10 +116,12 @@ class CompletionRequestEncodeTest {
                 id = "a1",
                 features = Features(open_terminal = true),
                 terminal_id = "ts-1",
+                machine_id = "ts-1",
             ),
         )
         assertTrue(attached.contains("\"open_terminal\":true"))
         assertTrue(attached.contains("\"terminal_id\":\"ts-1\""))
+        assertTrue(attached.contains("\"machine_id\":\"ts-1\""))
     }
 
     @Test

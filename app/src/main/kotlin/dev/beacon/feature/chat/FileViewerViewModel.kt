@@ -9,5 +9,5 @@ import javax.inject.Inject
 @HiltViewModel
 class FileViewerViewModel @Inject constructor(
     val api: FilesApi,
-    val terminals: dev.beacon.core.api.TerminalsApi,
+    val terminals: dev.beacon.core.api.MachinesApi,
 ) : ViewModel()

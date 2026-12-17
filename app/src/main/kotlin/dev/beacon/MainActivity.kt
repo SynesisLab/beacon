@@ -1229,7 +1229,7 @@ private fun AddToChatSheet(
     onToggleWeb: () -> Unit,
     onToggleImage: () -> Unit,
     onToggleCode: () -> Unit,
-    terminalServers: List<dev.beacon.core.api.TerminalServer> = emptyList(),
+    terminalServers: List<dev.beacon.core.api.Machine> = emptyList(),
     selectedTerminalId: String? = null,
     onToggleTerminal: () -> Unit = {},
     onSelectTerminal: (String) -> Unit = {},
@@ -1295,7 +1295,7 @@ private fun AddToChatSheet(
                         onClick = onToggleCode,
                     )
                 }
-                if (gate?.enable_tool_servers == true && !toggles.codeInterpreter) {
+                if (gate?.machinesEnabled == true && !toggles.codeInterpreter) {
                     AddToChatFeatureChip(
                         icon = Icons.Outlined.Terminal,
                         label = "Open terminal",
@@ -1304,7 +1304,7 @@ private fun AddToChatSheet(
                     )
                 }
             }
-            if (toggles.openTerminal && gate?.enable_tool_servers == true) {
+            if (toggles.openTerminal && gate?.machinesEnabled == true) {
                 if (terminalServers.isEmpty()) {
                     Text(
                         "No terminal servers available for this account.",

@@ -103,12 +103,12 @@ private fun PathCard(cwd: String, onUp: () -> Unit) {
 
 @Composable
 private fun FilesCard(
-    entries: List<dev.beacon.core.api.TsFileEntry>,
-    onOpen: (dev.beacon.core.api.TsFileEntry) -> Unit,
-    onPreview: (dev.beacon.core.api.TsFileEntry) -> Unit,
-    onDownload: (dev.beacon.core.api.TsFileEntry) -> Unit,
-    onRename: (dev.beacon.core.api.TsFileEntry) -> Unit,
-    onDelete: (dev.beacon.core.api.TsFileEntry) -> Unit,
+    entries: List<dev.beacon.core.api.MachineFileEntry>,
+    onOpen: (dev.beacon.core.api.MachineFileEntry) -> Unit,
+    onPreview: (dev.beacon.core.api.MachineFileEntry) -> Unit,
+    onDownload: (dev.beacon.core.api.MachineFileEntry) -> Unit,
+    onRename: (dev.beacon.core.api.MachineFileEntry) -> Unit,
+    onDelete: (dev.beacon.core.api.MachineFileEntry) -> Unit,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -151,11 +151,11 @@ private fun FilesCard(
 
 @Composable
 private fun RowMenu(
-    entry: dev.beacon.core.api.TsFileEntry,
-    onPreview: (dev.beacon.core.api.TsFileEntry) -> Unit,
-    onDownload: (dev.beacon.core.api.TsFileEntry) -> Unit,
-    onRename: (dev.beacon.core.api.TsFileEntry) -> Unit,
-    onDelete: (dev.beacon.core.api.TsFileEntry) -> Unit,
+    entry: dev.beacon.core.api.MachineFileEntry,
+    onPreview: (dev.beacon.core.api.MachineFileEntry) -> Unit,
+    onDownload: (dev.beacon.core.api.MachineFileEntry) -> Unit,
+    onRename: (dev.beacon.core.api.MachineFileEntry) -> Unit,
+    onDelete: (dev.beacon.core.api.MachineFileEntry) -> Unit,
 ) {
     Box {
         var open by remember { mutableStateOf(false) }

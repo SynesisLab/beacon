@@ -46,8 +46,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.beacon.core.api.FilesApi
-import dev.beacon.core.api.TerminalsApi
-import dev.beacon.core.api.TsFileEntry
+import dev.beacon.core.api.MachinesApi
+import dev.beacon.core.api.MachineFileEntry
 import dev.beacon.core.api.WorkspaceApis
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -56,8 +56,9 @@ import javax.inject.Inject
 
 /**
  * The v3 Files surface (mockup 08, feature-map §10.6): ONE list with source
- * chips — "Uploads" (/api/v1/files/) + one chip per terminal server
- * (/api/v1/terminals/). Terminal source: mono breadcrumb (cwd, ⌃ up, ↻),
+ * chips — "Uploads" (/api/v1/files/) + one chip per machine
+ * (/api/v1/machines/ on v0.14.0+, /api/v1/terminals/ before — MachinesApi
+ * probes). Terminal source: mono breadcrumb (cwd, ⌃ up, ↻),
  * folders-first rows, file rows open the FileViewer (instance or terminal).
  * The Upload FAB follows the active source.
  */
@@ -66,17 +67,17 @@ data class FilesUi(
     val error: String? = null,
     /** "uploads" or a terminal server id. */
     val source: String = "uploads",
-    val servers: List<dev.beacon.core.api.TerminalServer> = emptyList(),
+    val servers: List<dev.beacon.core.api.Machine> = emptyList(),
     val uploads: List<dev.beacon.core.api.FileRow> = emptyList(),
     // terminal leg
     val serverId: String? = null,
     val cwd: String = "/",
-    val entries: List<TsFileEntry> = emptyList(),
+    val entries: List<MachineFileEntry> = emptyList(),
 )
 
 @HiltViewModel
 class FilesViewModel @Inject constructor(
-    private val terminals: TerminalsApi,
+    private val terminals: MachinesApi,
     private val workspace: WorkspaceApis,
     private val filesApi: FilesApi,
 ) : ViewModel() {
@@ -145,7 +146,7 @@ class FilesViewModel @Inject constructor(
         loadDirectory(id, if (up.isEmpty()) "/" else "$up/")
     }
 
-    fun openEntry(entry: TsFileEntry, onOpenTerminalFile: (serverId: String, path: String, name: String) -> Unit) {
+    fun openEntry(entry: MachineFileEntry, onOpenTerminalFile: (serverId: String, path: String, name: String) -> Unit) {
         val id = _ui.value.serverId ?: return
         val path = joinPath(_ui.value.cwd, entry.name, entry.isDirectory)
         if (entry.isDirectory) loadDirectory(id, path) else onOpenTerminalFile(id, path, entry.name)
@@ -177,7 +178,7 @@ class FilesViewModel @Inject constructor(
     fun downloadTerminal(serverId: String, path: String, name: String) = viewModelScope.launch {
         runCatching {
             terminals.view(serverId, path)?.let { (n, read) ->
-                (read as? dev.beacon.core.api.TsRead.Raw)?.let { _pendingSave.value = it.bytes to n }
+                (read as? dev.beacon.core.api.MachineRead.Raw)?.let { _pendingSave.value = it.bytes to n }
             }
         }
     }
@@ -310,9 +311,9 @@ private fun TerminalBody(
     ui: FilesUi,
     onUp: () -> Unit,
     onRefresh: () -> Unit,
-    onOpen: (TsFileEntry) -> Unit,
-    onSave: (TsFileEntry) -> Unit,
-    onCopyPath: (TsFileEntry) -> Unit,
+    onOpen: (MachineFileEntry) -> Unit,
+    onSave: (MachineFileEntry) -> Unit,
+    onCopyPath: (MachineFileEntry) -> Unit,
 ) {
     // Mono breadcrumb (mockup 08): host / cwd, ⌃ up, ↻ refresh.
     Row(

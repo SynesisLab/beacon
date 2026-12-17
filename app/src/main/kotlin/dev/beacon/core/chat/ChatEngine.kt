@@ -898,6 +898,7 @@ class ChatEngine(
             assistant_message_id = plan.continueAssistantId,
             features = plan.features ?: Features(),
             terminal_id = plan.terminalId,
+            machine_id = plan.terminalId,
             params = reasoningEffort?.takeIf { it.isNotBlank() }?.let { Params(reasoning_effort = it) },
             tool_ids = plan.toolIds,
             skill_ids = plan.skillIds,

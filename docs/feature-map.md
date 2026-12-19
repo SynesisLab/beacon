@@ -67,7 +67,7 @@ key, recovery codes) → model pick.
 - New chat create-first: `POST /api/v1/chats/new` (`ChatsApi.create`, Chat.svelte:4829-4847 parity); else chat:list discovery
 - Tree fetch/save: `GET /api/v1/chats/{id}` (full tree), `POST /api/v1/chats/{id}` (full-tree save — the fork's parent-preserving save), `DELETE /api/v1/chats/{id}`
 - Lists: `GET /api/v1/chats/?page=N`, `GET /api/v1/chats/pinned`, `POST /api/v1/chats/{id}/pin|archive` (`ChatsApi`)
-- Share/export: `GET /api/v1/chats/{id}/share` (`shareChat` → `{origin}/s/{share_id}` + Android chooser; Markdown/JSON copy is client-built)
+- Share/export: `POST /api/v1/chats/{id}/share` (`shareChat` → `{origin}/s/{share_id}` + Android chooser; Markdown/JSON copy is client-built). C2 · the ⋮ menu's "Share link" opens a sharing-mode sheet (web parity ShareChatModal.svelte:186-196): "Clone only" (a frozen snapshot) or "Allow replies" (`share_mode: 'continue'`, the recipient can keep the conversation going). Proofs: protocol-notes §Chat share/export
 - Title/tags/context: room events (below) + `GET /api/v1/chats/{id}` `context_usage` → context meter
 - Composer: chips (Web/Image/Code) from the defaults chain (`GET /api/v1/users/user/settings` → `defaultFeatureIds` own → `GET /api/v1/configs/models/defaults` → model caps; `OwuiApi.userSettings/globalDefaultFeatureIds`); mic → `core/speech/VoiceInput.kt` (`POST /api/v1/audio/transcriptions`, AudioApi.kt:87); TTS `core/speech/TtsPlayer.kt` (`POST /api/v1/audio/speech`, `GET /api/v1/audio/models`)
 - Files/attachments: `core/data/UploadQueue.kt` + `FilesApi` (`GET /api/v1/files/?process=`, `GET /api/v1/files/{id}/content`, display_file instances → `FileViewerScreen`)
@@ -194,9 +194,8 @@ Sockets: `wss://…/ws/socket.io` (websocket-only) — rooms `events:chat`, `eve
 
 **Known gaps (deliberate, see CLAUDE.md audit):** composer feature toggles
 wire-ready but no UI (M3), context meter = show-when-sent, follow-up task
-autocomplete (M4+), workspace write flows (M4+ model editor), share "allow
-replies" flag, MCP-app frames confirm dialogs (M5+), widget/app-lock/proxy
-capture (M5 remainder).
+autocomplete (M4+), workspace write flows (M4+ model editor), MCP-app frames
+confirm dialogs (M5+), widget/app-lock/proxy capture (M5 remainder).
 
 ## 9. Mapping rules for new UI work
 

@@ -121,7 +121,10 @@ data class ChatActions(
     /** 0.3 edit-and-resend: the edited turn forks a fresh completion. */
     val onEditResend: (messageId: String, newContent: String) -> Unit = { _, _ -> },
     /** Chat-level ⋮→ sheet actions. */
-    val onShareChat: () -> Unit = {},
+    /** C2 · share link — the mode is the sharing choice: null = "Clone only"
+     *  (a frozen snapshot), "continue" = "Allow replies" (the recipient can keep
+     *  the conversation going; ShareChatModal.svelte:193-194). */
+    val onShareChat: (String?) -> Unit = {},
     /** B18 · share to the Open WebUI Community (gated by enable_community_sharing;
      *  ShareChatModal.svelte:42-52 opens openwebui.com/chats/upload). */
     val onShareCommunity: () -> Unit = {},
@@ -184,6 +187,12 @@ fun ChatScreen(
     // newest assistant turn; older turns reveal it on tap — one at a time
     // (web hover parity, no hovering on touch).
     var revealedFooterId by remember { mutableStateOf<String?>(null) }
+
+    // C2 · share-link allow-replies: the ⋮ menu's "Share link" opens this sheet
+    // (web parity ShareChatModal.svelte:186-196) to pick the sharing mode —
+    // "Clone only" (the recipient gets a frozen snapshot) or "Allow replies"
+    // (`share_mode: 'continue'`, the recipient can keep the conversation going).
+    var shareSheetOpen by remember { mutableStateOf(false) }
 
     // §9.1 flick-to-refetch (VISIBLE, user request 2026-11-03): the flick
     // bounces the surface up and pops a sync circle; the silent sync runs
@@ -372,7 +381,7 @@ fun ChatScreen(
                         ) {
                             androidx.compose.material3.DropdownMenuItem(
                                 text = { Text("Share link") },
-                                onClick = { optionsOpen = false; actions.onShareChat() },
+                                onClick = { optionsOpen = false; shareSheetOpen = true },
                             )
                             if (state.featuresGate?.enable_community_sharing == true) {
                                 androidx.compose.material3.DropdownMenuItem(
@@ -993,6 +1002,33 @@ fun ChatScreen(
         }   // Column
     }   // Scaffold content
 
+    // C2 · share-link allow-replies: pick the sharing mode (web parity
+    // ShareChatModal.svelte:186-196). "Clone only" = a frozen snapshot;
+    // "Allow replies" = share_mode 'continue' (the recipient can keep going).
+    if (shareSheetOpen) {
+        ModalBottomSheet(onDismissRequest = { shareSheetOpen = false }) {
+            Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+                Text("Share link", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Choose the sharing mode for this link.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp, bottom = 14.dp),
+                )
+                ShareModeOption(
+                    title = "Clone only",
+                    subtitle = "Recipients get a frozen snapshot of this chat.",
+                    onClick = { shareSheetOpen = false; actions.onShareChat(null) },
+                )
+                ShareModeOption(
+                    title = "Allow replies",
+                    subtitle = "People who can reply may get access to this chat's machine and files.",
+                    onClick = { shareSheetOpen = false; actions.onShareChat("continue") },
+                )
+            }
+        }
+    }
+
     if (showModelPicker && !posture.isBook) {
         // Mockup 04: handle + "Model" + ✕, search, avatar-initial rows with
         // caps badges, coral ✓ on the chosen one; hold = set app default.
@@ -1545,6 +1581,25 @@ private fun MessageBody(
                     }
                 }
             }
+        }
+    }
+}
+/** C2 · one sharing-mode option in the share sheet (a tappable card). */
+@Composable
+private fun ShareModeOption(title: String, subtitle: String, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

@@ -1361,7 +1361,7 @@ private fun BeaconChatSurface(
                     onRate = { id, rating -> vm.rate(id, rating) },
                     onShare = { _, text -> vm.share(text) },
                     onEditResend = { id, content -> vm.editAndResend(id, content) },
-                    onShareChat = vm::shareChatLink,
+                    onShareChat = { mode -> vm.shareChatLink(mode) },
                     onShareCommunity = vm::shareCommunity,
                     onCopyMarkdown = vm::copyChatAsMarkdown,
                     onCopyJson = vm::copyChatAsJson,

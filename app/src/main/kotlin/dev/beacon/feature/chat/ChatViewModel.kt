@@ -986,10 +986,15 @@ class ChatViewModel @Inject constructor(
      * (chats.py:2083-2127; ShareChatModal.svelte:35). A server refusing the
      * chat.share permission reads as "not permitted" (401 at :2090).
      */
-    fun shareChatLink() {
+    /** C2 · share the chat link. [shareMode] is the sharing choice: null =
+     *  "Clone only" (a frozen snapshot), "continue" = "Allow replies" (the
+     *  recipient can keep the conversation going; ShareChatModal.svelte:193-194). */
+    fun shareChatLink(shareMode: String? = null) {
         val chatId = engine.state.value.chatId ?: return
         viewModelScope.launch {
-            val shareId = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { api.shareChat(chatId) }
+            val shareId = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                api.shareChat(chatId, shareMode)
+            }
             if (shareId == null) {
                 toast("Sharing isn't permitted on this server.")
                 return@launch

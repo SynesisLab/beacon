@@ -237,15 +237,19 @@ class OwuiApi @Inject constructor(
      * `share_id` (chats.py:2083-2127; URL scheme `{origin}/s/{share_id}`,
      * ShareChatModal.svelte:35). Re-sharing re-snapshots the existing share
      * (:2098-2109). Null when the server refuses (401 = no chat.share
-     * permission, :2090).
+     * permission, :2090). [shareMode] = "continue" allows replies (the
+     * recipient keeps the conversation going); null = clone only
+     * (ShareChatForm.share_mode, shared_chats.py:16-19).
      */
-    suspend fun shareChat(chatId: String): String? = withContext(Dispatchers.IO) {
+    suspend fun shareChat(chatId: String, shareMode: String? = null): String? = withContext(Dispatchers.IO) {
         try {
             val request = Request.Builder()
                 .url(joinUrl(instance(), "/api/v1/chats/$chatId/share"))
                 .post(json.encodeToString(
                     JsonObject.serializer(),
-                    buildJsonObject { },
+                    buildJsonObject {
+                        if (shareMode != null) put("share_mode", shareMode)
+                    },
                 ).toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
             client.newCall(request).await().use { response ->

@@ -14,11 +14,13 @@ import dev.beacon.feature.home.ChatsHomeViewModel
 import dev.beacon.feature.home.SidebarActions
 import dev.beacon.feature.home.SidebarState
 import dev.beacon.ui.theme.BeaconTheme
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
 
 /**
  * §16.4: the v3 sidebar surfaces captured before the UI commit — the slide-in
@@ -30,7 +32,22 @@ import org.robolectric.annotation.GraphicsMode
 class V3ScreensScreenshotTest {
     @get:Rule val composeRule = createComposeRule()
 
-    private val now = System.currentTimeMillis()
+    /** Frozen wall clock (2026-12-19 12:00 local). The chats_home goldens are
+     *  time-of-day dependent — the "Today" subtitle renders `Instant.now()`
+     *  (ChatsHomeScreen.kt:638) and the date grouping uses `LocalDate.now()`
+     *  (:611), so a golden recorded at 12:36 AM shifts when the suite runs at
+     *  1:09 AM (c2 at now-1h crosses midnight, moving TODAY↔YESTERDAY). The
+     *  class freezes the clock so every render is deterministic. */
+    private val frozenNow = 1797681600000L
+
+    @Before
+    fun freezeClock() {
+        // Move the shadow clock to the frozen reference so System.currentTimeMillis(),
+        // Instant.now() and LocalDate.now() all agree with the fixture's timestamps.
+        ShadowSystemClock.advanceBy(frozenNow - System.currentTimeMillis(), java.util.concurrent.TimeUnit.MILLISECONDS)
+    }
+
+    private val now = frozenNow
     private val chats = listOf(
         ChatEntity(chatId = "c1", title = "Beacon UI audit", updatedAt = now, pinned = true),
         ChatEntity(chatId = "c2", title = "GLM Flash vs Local LLMs", updatedAt = now - 3_600_000),

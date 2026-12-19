@@ -986,3 +986,33 @@ Beacon deltas:
   render the media parts (ChatReconciler/ChatRepository toEntity carry it;
   ChatEngine.renderOf parses it). The server owns persistence; the post-turn
   refreshServerChat adopts the message's files array.
+
+## Voice call mode: realtime audio loop (2026-12-19, gap-analysis §C C1)
+
+- **Gate** — `audio.realtime.enabled` (main.py:2599-2603, the `audio` config
+  block) hides the composer's call chip when off/false/absent (hide, don't
+  crash). `audio.realtime.model` / `.voice` are informational — the server pins
+  them in the provider `session.update` (realtime.py:480-509).
+- **Transport** — `WS /api/v1/audio/realtime` (main.py:793 mounts the audio
+  router at `/api/v1/audio`; realtime.py:361 defines `/realtime`). The client
+  sends `{type:'auth', token}` within 10 s (realtime.py:368-375); the server
+  validates it, pins the provider session, and replies `bridge.ready`
+  {model, voice, sample_rate:24000} (realtime.py:510). A wrong sample rate is
+  fatal (the audio loop is 24 kHz end to end — realtime.ts:359).
+- **Turn-based, not bidirectional** — the client streams mic PCM (24 kHz 16-bit
+  mono, base64) as `input_audio_buffer.append` (realtime.py:134-137, ≤48000
+  bytes/event). Server VAD fires `input_audio_buffer.speech_started` (barge-in:
+  the client flushes the queued assistant audio) / `speech_stopped`, then
+  `conversation.item.input_audio_transcription.completed` {item_id, transcript}
+  (realtime.ts:374-385). The client adds the user message and sends
+  `bridge.respond` {item_id} to trigger the reply (realtime.ts:409-414).
+- **Assistant audio** — `response.output_audio.delta` {delta: base64 PCM} rides
+  to a streaming AudioTrack (realtime.ts:431-454); its text rides
+  `response.output_audio_transcript.delta`. Keepalive: `bridge.ping` →
+  `bridge.pong` (realtime.py:518-519); a stale pong (>45 s, realtime.ts:192)
+  fails the call.
+- **Audio I/O** — `RealtimeAudio` (core/network/realtime): AudioRecord
+  VOICE_COMMUNICATION @24 kHz (echo cancellation so the mic never feeds the
+  speaker back) in 960-sample/40 ms quanta (the web worklet's quantum,
+  realtime-audio.js:5); a playback thread drains a queue into the AudioTrack.
+  Barge-in flushes the queue + the track.

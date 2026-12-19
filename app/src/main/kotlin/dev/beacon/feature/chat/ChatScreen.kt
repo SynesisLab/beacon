@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.automirrored.filled.List
@@ -106,6 +107,9 @@ data class ChatActions(
     /** §8 mic: tap-dictation/stop; the screen handles the permission prompt. */
     val onMicTap: () -> Unit = {},
     val onMicStop: () -> Unit = {},
+    /** C1 · voice call mode: start the hands-free realtime call (the screen
+     *  opens the CallOverlay). Gated by audio.realtime.enabled. */
+    val onCallTap: () -> Unit = {},
     /** §8.4 read-aloud for an assistant bubble. */
     val onReadAloud: (messageId: String, text: String) -> Unit = { _, _ -> },
     /** §4 version-tree: the pressed bubble's regen — id carries the location. */
@@ -897,6 +901,25 @@ fun ChatScreen(
                                     ChatViewModel.MicState.Idle -> MaterialTheme.colorScheme.onSurfaceVariant
                                     else -> MaterialTheme.colorScheme.onPrimary
                                 },
+                            )
+                        }
+                    }
+                }
+                // C1 · voice call: the hands-free realtime audio loop (gated by
+                // audio.realtime.enabled, main.py:2599-2603). Tap → CallOverlay.
+                if (state.callAvailable) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .size(40.dp),
+                    ) {
+                        IconButton(onClick = actions.onCallTap) {
+                            Icon(
+                                Icons.Filled.Call,
+                                contentDescription = "Voice call",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }

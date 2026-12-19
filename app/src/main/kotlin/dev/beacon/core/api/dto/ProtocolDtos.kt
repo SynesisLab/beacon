@@ -38,6 +38,9 @@ data class AppConfig(
     /** B19 · onedrive — main.py:2631-2636: the MSAL credentials for the
      *  OneDrive picker (personal + business client ids, SharePoint URL/tenant). */
     val onedrive: OneDriveConfig? = null,
+    /** C1 · audio — main.py:2598-2612: the realtime voice-call gate + the
+     *  pinned model/voice. Null/`realtime.enabled` false = no call chip. */
+    val audio: AudioConfig? = null,
     /** ui.prompt_suggestions → /api/config default_prompt_suggestions (main.py:2505;
      *  web renders ≤3 as chips on the empty-chat placeholder, ChatPlaceholder.svelte). */
     val default_prompt_suggestions: List<PromptSuggestion>? = null,
@@ -110,6 +113,26 @@ data class OneDriveConfig(
     val client_id_business: String? = null,
     val sharepoint_url: String? = null,
     val sharepoint_tenant_id: String? = null,
+)
+
+/**
+ * C1 · GET /api/config `audio` block — main.py:2598-2612. The realtime voice
+ * call gate + the model/voice the server pins for the call. `realtime.enabled`
+ * false (or the block absent) hides the call chip (hide, don't crash).
+ */
+@Serializable
+data class AudioConfig(
+    val realtime: RealtimeConfig? = null,
+)
+
+/** main.py:2599-2603 — `audio.realtime.*`. `model`/`voice` are informational
+ *  (the server pins them in the provider session.update, realtime.py:480-509);
+ *  only [enabled] gates the UI. */
+@Serializable
+data class RealtimeConfig(
+    val enabled: Boolean? = null,
+    val model: String? = null,
+    val voice: String? = null,
 )
 
 /**

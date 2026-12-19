@@ -19,6 +19,7 @@ import dev.beacon.core.data.parseChipCsv
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.async
@@ -41,6 +42,7 @@ class ChatViewModel @Inject constructor(
     @ApplicationContext private val appContext: Context,
     private val uploads: UploadQueue,
     private val terminals: dev.beacon.core.api.MachinesApi,
+    private val realtime: dev.beacon.core.network.realtime.RealtimeCallClient,
 ) : ViewModel() {
 
     data class Attachment(
@@ -81,6 +83,10 @@ class ChatViewModel @Inject constructor(
         val mic: MicState = MicState.Idle,
         val micError: String? = null,
         val micAvailable: Boolean = false,
+        /** C1 · voice call mode — true when `audio.realtime.enabled` (main.py:
+         *  2599-2603) AND the mic permission is granted. The composer's call
+         *  chip hides otherwise (hide, don't crash). */
+        val callAvailable: Boolean = false,
         /** Boot cache (ServerSettings, 2026-11-06): paints chip gates/flags and
          *  the resolved model NAME before the defaults chain lands. */
         val cachedSettings: dev.beacon.core.data.ServerSettings? = null,
@@ -125,6 +131,9 @@ class ChatViewModel @Inject constructor(
      *  sheets read them off UiState — googleDrive / oneDrive). */
     private val googleDriveFlow = MutableStateFlow<dev.beacon.core.api.dto.GoogleDriveConfig?>(null)
     private val oneDriveFlow = MutableStateFlow<dev.beacon.core.api.dto.OneDriveConfig?>(null)
+    /** C1 · audio.realtime.enabled (main.py:2599-2603) — the voice-call gate.
+     *  Null = not fetched yet; false/absent = the call chip hides. */
+    private val audioCallFlow = MutableStateFlow<Boolean?>(null)
     private var serverDefault: String? = null
     /** Boot cache seed (hot snapshot): the returning session paints instantly. */
     private val cachedSettings = MutableStateFlow<dev.beacon.core.data.ServerSettings?>(
@@ -158,6 +167,7 @@ class ChatViewModel @Inject constructor(
             watermarkFlow,
             googleDriveFlow,
             oneDriveFlow,
+            audioCallFlow,
         ) { values ->
             @Suppress("UNCHECKED_CAST")
             UiState(
@@ -186,6 +196,9 @@ class ChatViewModel @Inject constructor(
                 watermark = values[17] as String?,
                 googleDrive = values[18] as dev.beacon.core.api.dto.GoogleDriveConfig?,
                 oneDrive = values[19] as dev.beacon.core.api.dto.OneDriveConfig?,
+                // C1: the call chip shows when the server enables realtime audio
+                // (the tap requests the mic permission, like the mic button).
+                callAvailable = (values[20] as Boolean?) == true,
                 // §8.5: the mic STAYS visible; the tap requests the permission
                 // (a hidden mic would never produce the prompt).
                 micAvailable = true,
@@ -310,6 +323,8 @@ class ChatViewModel @Inject constructor(
                 // B19: drive connector credentials for the picker sheets.
                 googleDriveFlow.value = it.google_drive
                 oneDriveFlow.value = it.onedrive
+                // C1: the realtime voice-call gate (audio.realtime.enabled).
+                audioCallFlow.value = it.audio?.realtime?.enabled
             }
             global.await()?.let { globalDefaultFeatureIds = it.orEmpty() }
             settings.await()?.let { userSettingsSnapshot = it }
@@ -768,6 +783,81 @@ class ChatViewModel @Inject constructor(
 
     fun micPermissionGranted(): Boolean = voice.hasPermission()
 
+    // ── C1 · voice call mode ────────────────────────────────────────────────
+
+    private val realtimeAudio = dev.beacon.core.network.realtime.RealtimeAudio(appContext)
+    private val callJobs = mutableListOf<kotlinx.coroutines.Job>()
+
+    /** audio.realtime.enabled — the call chip's gate (null = not fetched yet). */
+    val callGate: StateFlow<Boolean?> = audioCallFlow.asStateFlow()
+
+    /** The live call lifecycle (Idle / Connecting / Ready / Failed). */
+    val callPhase: StateFlow<dev.beacon.core.network.realtime.CallPhase> = realtime.phase
+
+    /** The live audio state (mute / user-speaking / assistant-speaking). */
+    val callAudio: StateFlow<dev.beacon.core.network.realtime.CallAudioState> = realtime.audio
+
+    /** The live transcripts (user STT + assistant TTS text). */
+    val callTranscripts: StateFlow<dev.beacon.core.network.realtime.CallTranscripts> = realtime.transcripts
+
+    /** True when the call chip should show (gate on + mic permission). */
+    fun callAvailable(): Boolean = audioCallFlow.value == true && realtimeAudio.hasPermission()
+
+    /** Starts a hands-free call: opens the realtime socket, captures the mic,
+     *  plays the assistant's audio. Idempotent while a call is live. */
+    fun startCall() {
+        val phase = realtime.phase.value
+        if (phase is dev.beacon.core.network.realtime.CallPhase.Connecting ||
+            phase is dev.beacon.core.network.realtime.CallPhase.Ready
+        ) {
+            return
+        }
+        if (!realtimeAudio.hasPermission()) {
+            toast("Microphone permission needed")
+            return
+        }
+        if (!realtime.start()) return
+        realtimeAudio.startPlayback()
+        val micError = realtimeAudio.startCapture { realtime.feedMic(it) }
+        if (micError != null) {
+            toast(micError)
+            realtime.end()
+            return
+        }
+        callJobs += viewModelScope.launch {
+            realtime.audioOut.collect { realtimeAudio.enqueuePlayback(it) }
+        }
+        callJobs += viewModelScope.launch {
+            realtime.audio.collect { state ->
+                // Barge-in: the user speaks → drop the queued assistant audio.
+                if (state.userSpeaking) realtimeAudio.flushPlayback()
+            }
+        }
+        callJobs += viewModelScope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(30_000)
+                if (realtime.phase.value is dev.beacon.core.network.realtime.CallPhase.Ready) {
+                    realtime.ping()
+                }
+            }
+        }
+    }
+
+    /** Ends the call (the overlay's end button / leaving the chat). */
+    fun endCall() {
+        realtime.end()
+        realtimeAudio.stopCapture()
+        realtimeAudio.stopPlayback()
+        callJobs.forEach { it.cancel() }
+        callJobs.clear()
+    }
+
+    /** Mute toggle — the mic keeps reading but [RealtimeCallClient.feedMic]
+     *  drops chunks while muted (web parity: realtime.ts:365). */
+    fun toggleCallMute() {
+        realtime.setMuted(!realtime.audio.value.muted)
+    }
+
     /** Regenerate with the resolved model (screen convenience); selections carry.
      *  An id = the PRESSED bubble → the version-tree branch at that location. */
     fun regenerate(atMessageId: String? = null) {
@@ -979,6 +1069,8 @@ class ChatViewModel @Inject constructor(
         engine.close()
         voice.release()
         tts.release()
+        endCall()
+        realtimeAudio.release()
         super.onCleared()
     }
 

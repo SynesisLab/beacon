@@ -1139,6 +1139,8 @@ private fun BeaconChatSurface(
     var addToChatOpen by rememberSaveable { mutableStateOf(false) }
     /** B19 · the drive connector picker sheet (Google Drive / OneDrive). */
     var drivePickerOpen by remember { mutableStateOf<dev.beacon.feature.chat.DrivePickerKind?>(null) }
+    /** C1 · the voice call overlay (hands-free realtime audio loop). */
+    var callOpen by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
 
     val docPicker = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -1347,6 +1349,10 @@ private fun BeaconChatSurface(
                         }
                     },
                     onMicStop = { vm.stopDictation() },
+                    onCallTap = {
+                        vm.startCall()
+                        callOpen = true
+                    },
                     onSendPrompt = vm::sendPrompt,
                     onPrompt = vm::setDraft,
                     onReadAloud = { id, text -> vm.readAloud(id, text) },
@@ -1450,6 +1456,23 @@ private fun BeaconChatSurface(
                 instanceUrl = chatUi.instanceUrl,
                 onAttach = vm::attach,
                 onClose = { drivePickerOpen = null },
+            )
+        }
+        // C1 · voice call overlay (full-screen, like the drive picker): the
+        // hands-free realtime audio loop's status + transcripts + controls.
+        if (callOpen) {
+            val callPhase by vm.callPhase.collectAsStateWithLifecycle()
+            val callAudio by vm.callAudio.collectAsStateWithLifecycle()
+            val callTranscripts by vm.callTranscripts.collectAsStateWithLifecycle()
+            dev.beacon.feature.chat.CallOverlay(
+                phase = callPhase,
+                audio = callAudio,
+                transcripts = callTranscripts,
+                onEnd = {
+                    vm.endCall()
+                    callOpen = false
+                },
+                onToggleMute = vm::toggleCallMute,
             )
         }
         if (authExpired) {

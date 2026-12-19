@@ -44,7 +44,12 @@ class V3ScreensScreenshotTest {
     fun freezeClock() {
         // Move the shadow clock to the frozen reference so System.currentTimeMillis(),
         // Instant.now() and LocalDate.now() all agree with the fixture's timestamps.
-        ShadowSystemClock.advanceBy(frozenNow - System.currentTimeMillis(), java.util.concurrent.TimeUnit.MILLISECONDS)
+        // Read the SHADOW clock (not System.currentTimeMillis()) so the delta is
+        // correct regardless of the shadow clock's initial value.
+        ShadowSystemClock.advanceBy(
+            frozenNow - ShadowSystemClock.currentTimeMillis(),
+            java.util.concurrent.TimeUnit.MILLISECONDS,
+        )
     }
 
     private val now = frozenNow
@@ -118,6 +123,49 @@ class V3ScreensScreenshotTest {
     fun chats_home_dark() {
         render { ChatsHomeScreen(ChatsHomeViewModel.UiState(chats = chats, folders = folders), ChatsHomeActions()) }
         captureWithGlyphDriftTolerance("V3/chats_home_dark")
+    }
+
+    @Test
+    fun chats_home_tag_filter_light() {
+        // C3 · the tag filter chip row (GET /chats/all/tags) with an active
+        // filter — the active chip is highlighted.
+        render {
+            ChatsHomeScreen(
+                ChatsHomeViewModel.UiState(
+                    chats = chats,
+                    folders = folders,
+                    tags = listOf(
+                        dev.beacon.core.api.dto.ChatTagRow(id = "research", name = "research"),
+                        dev.beacon.core.api.dto.ChatTagRow(id = "work", name = "work"),
+                    ),
+                    tagFilter = "research",
+                ),
+                ChatsHomeActions(),
+            )
+        }
+        captureWithGlyphDriftTolerance("V3/chats_home_tag_filter_light")
+    }
+
+    @Test
+    fun chats_home_tag_editor_light() {
+        // C3 · the tag editor sheet (manual tagging): existing tags as removable
+        // chips + an add input + suggestions.
+        render {
+            ChatsHomeScreen(
+                ChatsHomeViewModel.UiState(
+                    chats = chats,
+                    folders = folders,
+                    tags = listOf(
+                        dev.beacon.core.api.dto.ChatTagRow(id = "research", name = "research"),
+                        dev.beacon.core.api.dto.ChatTagRow(id = "work", name = "work"),
+                    ),
+                    tagEditorChatId = "c1",
+                    tagEditorTags = listOf("research"),
+                ),
+                ChatsHomeActions(),
+            )
+        }
+        captureWithGlyphDriftTolerance("V3/chats_home_tag_editor_light")
     }
 
     @Test

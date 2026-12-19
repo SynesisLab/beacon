@@ -1,6 +1,7 @@
 package dev.beacon.core.api
 
 import dev.beacon.core.api.dto.ChatPayload
+import dev.beacon.core.api.dto.ChatTagRow
 import dev.beacon.core.api.dto.ChatsListRow
 import dev.beacon.core.api.dto.NewChatBody
 import dev.beacon.core.network.await
@@ -10,6 +11,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -33,6 +37,10 @@ internal fun joinUrl(baseUrl: String, path: String): String {
 // delete:      DELETE /api/v1/chats/{id} (chats.py:1677)
 // pin:         POST /api/v1/chats/{id}/pin (chats.py:1751)
 // archive:     POST /api/v1/chats/{id}/archive (chats.py:2048)
+// all tags:    GET  /api/v1/chats/all/tags (chats.py:1216)
+// chat tags:   GET  /api/v1/chats/{id}/tags (chats.py:2562)
+// add tag:     POST /api/v1/chats/{id}/tags {name} (chats.py:2597)
+// delete tag:  DELETE /api/v1/chats/{id}/tags {name} (chats.py:2634)
 
 @Singleton
 class ChatsApi @Inject constructor(
@@ -41,6 +49,7 @@ class ChatsApi @Inject constructor(
     private val source: InstanceSource,
 ) {
     private val rows = ListSerializer(ChatsListRow.serializer())
+    private val tagRows = ListSerializer(ChatTagRow.serializer())
     private val jsonType = "application/json; charset=utf-8".toMediaType()
 
     suspend fun list(page: Int = 1): List<ChatsListRow> = withContext(Dispatchers.IO) {
@@ -104,6 +113,46 @@ class ChatsApi @Inject constructor(
                 .post("{}".toRequestBody(jsonType))
                 .build(),
         ).await().decodeJson(ChatPayload.serializer(), json)
+    }
+
+    // ── C3 · tags (manual tagging + filter) ──────────────────────────────────
+    // The write routes answer with the REFRESHED tag list, so add/delete both
+    // decode List<ChatTagRow> and the caller re-persists the names to Room.
+
+    /** GET /api/v1/chats/all/tags → every tag the user has used (chats.py:1216-1217). */
+    suspend fun allTags(): List<ChatTagRow> = withContext(Dispatchers.IO) {
+        client.newCall(
+            Request.Builder().url(joinUrl(instance(), "/api/v1/chats/all/tags")).get().build(),
+        ).await().decodeJson(tagRows, json)
+    }
+
+    /** GET /api/v1/chats/{id}/tags → this chat's tags (chats.py:2562-2573). */
+    suspend fun chatTags(chatId: String): List<ChatTagRow> = withContext(Dispatchers.IO) {
+        client.newCall(
+            Request.Builder().url(joinUrl(instance(), "/api/v1/chats/$chatId/tags")).get().build(),
+        ).await().decodeJson(tagRows, json)
+    }
+
+    /** POST /api/v1/chats/{id}/tags {name} → the refreshed tag list (chats.py:2597-2631). */
+    suspend fun addTag(chatId: String, name: String): List<ChatTagRow> = withContext(Dispatchers.IO) {
+        val body = buildJsonObject { put("name", name) }
+        client.newCall(
+            Request.Builder()
+                .url(joinUrl(instance(), "/api/v1/chats/$chatId/tags"))
+                .post(json.encodeToString(JsonObject.serializer(), body).toRequestBody(jsonType))
+                .build(),
+        ).await().decodeJson(tagRows, json)
+    }
+
+    /** DELETE /api/v1/chats/{id}/tags WITH a JSON body {name} (chats.py:2634-2650). */
+    suspend fun deleteTag(chatId: String, name: String): List<ChatTagRow> = withContext(Dispatchers.IO) {
+        val body = buildJsonObject { put("name", name) }
+        client.newCall(
+            Request.Builder()
+                .url(joinUrl(instance(), "/api/v1/chats/$chatId/tags"))
+                .delete(json.encodeToString(JsonObject.serializer(), body).toRequestBody(jsonType))
+                .build(),
+        ).await().decodeJson(tagRows, json)
     }
 
     /**

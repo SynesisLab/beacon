@@ -430,6 +430,11 @@ private fun BeaconNavHost(
                             createFolder = { name -> homeVm.createFolder(name) },
                             renameFolder = { id, name -> homeVm.renameFolder(id, name) },
                             deleteFolder = homeVm::deleteFolder,
+                            setTagFilter = homeVm::setTagFilter,
+                            openTagEditor = homeVm::openTagEditor,
+                            closeTagEditor = homeVm::closeTagEditor,
+                            addTag = { chatId, name -> homeVm.addTag(chatId, name) },
+                            deleteTag = { chatId, name -> homeVm.deleteTag(chatId, name) },
                         ),
                         // v4 FoldAware §3: tabletop splits home into list (far
                         // pane) + FAB (near pane); phone/book unchanged.

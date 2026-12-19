@@ -128,6 +128,20 @@ internal val StoredMessage.internalMeta: Map<String, String>
         }
     }
 
+/**
+ * Tag rows — TagModel (models/tags.py:66-71: {id, name, user_id, meta?}).
+ * `id` = get_tag_id(name) (sanitize + lower + spaces→underscores, tags.py:84-85).
+ * Returned by GET /chats/all/tags (chats.py:1216), GET /{id}/tags (:2562),
+ * POST /{id}/tags (:2597) and DELETE /{id}/tags (:2634) — the write routes
+ * answer with the REFRESHED tag list, so one decode serves all four.
+ */
+@Serializable
+data class ChatTagRow(
+    val id: String,
+    val name: String,
+    val user_id: String? = null,
+)
+
 /** POST /api/v1/chats/new — ChatForm {chat, variables?, folder_id?} (chats.py:303-306). */
 @Serializable
 data class NewChatBody(

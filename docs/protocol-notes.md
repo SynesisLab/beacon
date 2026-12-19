@@ -1016,3 +1016,33 @@ Beacon deltas:
   speaker back) in 960-sample/40 ms quanta (the web worklet's quantum,
   realtime-audio.js:5); a playback thread drains a queue into the AudioTrack.
   Barge-in flushes the queue + the track.
+
+## Tags: filter + manual tagging (2026-12-19, gap-analysis §C C3)
+
+Tags are the chat owner's records in a `resource_tag` table (models/tags.py:34-64,
+UniqueConstraint resource_type+resource_id+tag_id). `TagModel` = {id, name,
+user_id, meta?} (tags.py:66-71); `id` = `get_tag_id(name)` = sanitize + lower +
+spaces→underscores (tags.py:83-85). The write routes answer with the REFRESHED
+tag list, so one `List<ChatTagRow>` decode serves all four routes.
+
+| Route | Shape | Proof |
+| --- | --- | --- |
+| `GET /api/v1/chats/all/tags` | → `list[TagModel]` — every tag the user has used (filter chips + editor suggestions) | chats.py:1216-1217 |
+| `GET /api/v1/chats/{id}/tags` | → `list[TagModel]` — this chat's tags (editor's initial state) | chats.py:2562-2573 |
+| `POST /api/v1/chats/{id}/tags` `{name}` | → `list[TagModel]` refreshed; 400 when the name sanitizes to 'none' | chats.py:2597-2631 |
+| `DELETE /api/v1/chats/{id}/tags` `{name}` | → `list[TagModel]` refreshed; DELETE carries a JSON body (OkHttp `.delete(body)`) | chats.py:2634-2650 |
+| `POST /api/v1/chats/tags` `{name, skip?, limit?}` | → `list[ChatTitleIdResponse]` — server-side filter by tag (web uses it; Beacon filters Room rows client-side instead) | chats.py:1429-1443 |
+
+- **Server-generated tags** ride the SSE `chat:tags` event {data: [names]}
+  (middleware.py:4210-4216) → `store.setChatTags` → Room. **Manual tags** ride
+  POST/DELETE /{id}/tags. Both land in `ChatEntity.tags` (names), so the filter
+  and the editor read one source.
+- **Tag filter** is client-side (offline-first): chips come from allTags; the
+  active chip filters Room rows by `tags.contains(name)`. The web's server-side
+  `POST /chats/tags` is the parity fallback, not the primary path.
+- **Tag editor** (chat ⋯ menu → "Tags") loads GET /{id}/tags (server-
+  authoritative), renders removable chips + an add input + suggestions (allTags
+  minus current). Writes persist the refreshed names to Room.
+- Wire fixture: `ChatsTagsTest` (allTags/chatTags decode, addTag POST body,
+  deleteTag DELETE-with-body). Goldens: `chats_home_tag_filter_light`,
+  `chats_home_tag_editor_light`.

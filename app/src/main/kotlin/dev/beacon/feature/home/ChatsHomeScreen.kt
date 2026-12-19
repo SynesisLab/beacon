@@ -4,6 +4,7 @@ import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -27,8 +29,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.beacon.core.api.dto.BannerRow
+import dev.beacon.core.api.dto.ChatTagRow
 import dev.beacon.core.data.local.ChatEntity
 import dev.beacon.feature.chat.LandingCritter
 import java.time.Instant
@@ -93,6 +98,16 @@ data class ChatsHomeActions(
     val createFolder: (String) -> Unit = {},
     val renameFolder: (String, String) -> Unit = { _, _ -> },
     val deleteFolder: (String) -> Unit = {},
+    /** C3 · toggle the tag filter (a tag NAME); null clears it. */
+    val setTagFilter: (String?) -> Unit = {},
+    /** C3 · open the tag editor for a chat (loads its server tags). */
+    val openTagEditor: (String) -> Unit = {},
+    /** C3 · close the tag editor. */
+    val closeTagEditor: () -> Unit = {},
+    /** C3 · POST /{id}/tags {name}. */
+    val addTag: (String, String) -> Unit = { _, _ -> },
+    /** C3 · DELETE /{id}/tags {name}. */
+    val deleteTag: (String, String) -> Unit = { _, _ -> },
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -182,6 +197,16 @@ fun ChatsHomeScreen(
             // Server banners (GET /api/v1/configs/banners, routers/configs.py:505):
             // admin announcements above the list, web AlertBanner parity.
             BannerStrip(banners, onDismissBanner)
+
+            // C3 · tag filter chips (GET /chats/all/tags). Hidden when the user
+            // has no tags — hide, don't crash (capability-flag rule).
+            if (state.tags.isNotEmpty()) {
+                TagFilterRow(
+                    tags = state.tags,
+                    activeTag = state.tagFilter,
+                    onSelect = actions.setTagFilter,
+                )
+            }
 
             // Fetching latest chats: hairline indeterminate progress under the
             // search field — cached rows keep painting underneath.
@@ -304,6 +329,10 @@ fun ChatsHomeScreen(
                     menuChat = null
                     shareScope.launch { actions.shareLink(chat.chatId) }
                 }
+                SheetRow("Tags") {
+                    menuChat = null
+                    actions.openTagEditor(chat.chatId)
+                }
                 SheetRow("Delete") {
                     menuChat = null
                     actions.delete(chat.chatId)
@@ -343,6 +372,17 @@ fun ChatsHomeScreen(
                 }
                 dialogMode = null
             },
+        )
+    }
+    // C3 · tag editor (manual tagging). Opens from the chat ⋯ menu; the VM
+    // loads the chat's server tags (GET /{id}/tags) into state.tagEditorTags.
+    state.tagEditorChatId?.let { chatId ->
+        TagEditorSheet(
+            tags = state.tagEditorTags,
+            suggestions = state.tags.map { it.name }.filterNot { it in state.tagEditorTags },
+            onDismiss = actions.closeTagEditor,
+            onAdd = { name -> actions.addTag(chatId, name) },
+            onRemove = { name -> actions.deleteTag(chatId, name) },
         )
     }
 }
@@ -604,6 +644,118 @@ private fun NameSheetDialog(
     )
 }
 
+/**
+ * C3 · tag filter chips (GET /chats/all/tags). A horizontal FilterChip row;
+ * tapping the active chip clears the filter (the VM toggles). Hidden when the
+ * user has no tags — hide, don't crash.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TagFilterRow(
+    tags: List<ChatTagRow>,
+    activeTag: String?,
+    onSelect: (String?) -> Unit,
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+    ) {
+        tags.forEach { tag ->
+            FilterChip(
+                selected = tag.name == activeTag,
+                onClick = { onSelect(tag.name) },
+                label = { Text(tag.name, style = MaterialTheme.typography.labelMedium) },
+            )
+        }
+    }
+}
+
+/**
+ * C3 · tag editor (manual tagging). Existing tags render as removable chips;
+ * an input + suggestions (from allTags) add new ones. Writes ride
+ * POST/DELETE /chats/{id}/tags {name} via the host actions.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TagEditorSheet(
+    tags: List<String>,
+    suggestions: List<String>,
+    onDismiss: () -> Unit,
+    onAdd: (String) -> Unit,
+    onRemove: (String) -> Unit,
+) {
+    var input by remember { mutableStateOf("") }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+            SheetTitle("Tags")
+            if (tags.isNotEmpty()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(bottom = 12.dp),
+                ) {
+                    tags.forEach { tag ->
+                        AssistChip(
+                            onClick = { onRemove(tag) },
+                            label = { Text(tag) },
+                            trailingIcon = {
+                                Icon(Icons.Filled.Close, contentDescription = "Remove $tag")
+                            },
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    "No tags yet — add one below.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 12.dp),
+                )
+            }
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it },
+                singleLine = true,
+                label = { Text("Add tag") },
+                trailingIcon = {
+                    TextButton(
+                        onClick = {
+                            if (input.isNotBlank()) {
+                                onAdd(input)
+                                input = ""
+                            }
+                        },
+                    ) { Text("Add") }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (suggestions.isNotEmpty()) {
+                Text(
+                    "Suggestions",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 12.dp, bottom = 6.dp),
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                ) {
+                    suggestions.take(10).forEach { name ->
+                        AssistChip(onClick = { onAdd(name) }, label = { Text(name) })
+                    }
+                }
+            }
+        }
+    }
+}
+
 // ── pure helpers (v2 §4.2 grouping; epoch-ms server truth) ───────────────────
 
 internal fun chatDateBucket(epochMillis: Long?): String {
@@ -634,8 +786,12 @@ internal fun rowSubtitle(chat: ChatEntity): String {
     val ms = chat.updatedAt ?: return ""
     val zone = ZoneId.systemDefault()
     return when (chatDateBucket(ms)) {
+        // The chat's OWN last-active time (not Instant.now() — that made the
+        // golden time-of-day dependent AND showed every today-chat the same
+        // "now" time). ofEpochMilli(ms) is deterministic under the frozen test
+        // clock and correct in production.
         "Today" -> DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).format(
-            java.time.LocalDateTime.ofInstant(Instant.now(), zone),
+            java.time.LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), zone),
         )
         "Yesterday" -> "yesterday"
         else -> DateTimeFormatter.ofLocalizedDate(FormatStyle.SHORT).format(

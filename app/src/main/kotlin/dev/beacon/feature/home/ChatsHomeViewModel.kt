@@ -3,9 +3,11 @@ package dev.beacon.feature.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.beacon.core.api.OwuiApi
+import dev.beacon.core.api.ChatsApi
 import dev.beacon.core.api.FolderRow
 import dev.beacon.core.api.WorkspaceApis
 import dev.beacon.core.api.dto.BannerRow
+import dev.beacon.core.api.dto.ChatTagRow
 import dev.beacon.core.data.ChatRepository
 import dev.beacon.core.data.SessionStore
 import dev.beacon.core.data.local.ChatEntity
@@ -34,6 +36,7 @@ class ChatsHomeViewModel @Inject constructor(
     private val repository: ChatRepository,
     private val apis: WorkspaceApis,
     private val owui: OwuiApi,
+    private val chats: ChatsApi,
     private val session: SessionStore,
 ) : ViewModel() {
 
@@ -44,6 +47,14 @@ class ChatsHomeViewModel @Inject constructor(
         val error: String? = null,
         /** Server-side search query (GET /api/v1/chats/search, chats.py:900). */
         val search: String = "",
+        /** C3 · every tag the user has used (GET /chats/all/tags) — filter chips. */
+        val tags: List<ChatTagRow> = emptyList(),
+        /** C3 · the active tag filter (a tag NAME); null = no filter. */
+        val tagFilter: String? = null,
+        /** C3 · the chat whose tag editor is open (null = closed). */
+        val tagEditorChatId: String? = null,
+        /** C3 · the open editor's current tags (GET /{id}/tags, server-authoritative). */
+        val tagEditorTags: List<String> = emptyList(),
     )
 
     private data class Load(val loading: Boolean = true, val error: String? = null)
@@ -54,6 +65,14 @@ class ChatsHomeViewModel @Inject constructor(
     private val searchFlow = MutableStateFlow("")
     /** Server search hits for the active query; null = blank query or request failed (→ local filter). */
     private val serverSearchFlow = MutableStateFlow<List<ChatEntity>?>(null)
+    /** C3 · every tag the user has used (GET /chats/all/tags) — the filter chips. */
+    private val tagsFlow = MutableStateFlow<List<ChatTagRow>>(emptyList())
+    /** C3 · the active tag filter (a tag NAME); null = no filter. */
+    private val tagFilterFlow = MutableStateFlow<String?>(null)
+    /** C3 · the chat whose tag editor is open (null = closed). */
+    private val tagEditorChatIdFlow = MutableStateFlow<String?>(null)
+    /** C3 · the open editor's current tags (server-authoritative). */
+    private val tagEditorTagsFlow = MutableStateFlow<List<String>>(emptyList())
     /** GET /api/v1/configs/banners rows minus the ids dismissed on-device. */
     private val bannersFlow = MutableStateFlow<List<BannerRow>>(emptyList())
     private var dismissedBanners: Set<String> = emptySet()
@@ -67,6 +86,7 @@ class ChatsHomeViewModel @Inject constructor(
 
     init {
         refresh()
+        refreshTags()
         viewModelScope.launch {
             dismissedBanners = session.settings.first().dismissedBannerIds.orEmpty().toSet()
             refreshBanners()
@@ -88,24 +108,42 @@ class ChatsHomeViewModel @Inject constructor(
         }
     }
 
+    /** Intermediate bundles — kotlinx.coroutines has no >5 typed combine overload. */
+    private data class BaseUi(
+        val chats: List<ChatEntity>,
+        val folders: List<FolderRow>,
+        val search: String,
+        val serverSearch: List<ChatEntity>?,
+        val load: Load,
+    )
+
+    private data class TagUi(val tags: List<ChatTagRow>, val tagFilter: String?)
+
+    private data class EditorUi(val chatId: String?, val tags: List<String>)
+
     val ui: StateFlow<UiState> = combine(
-        roomChats,
-        foldersFlow,
-        searchFlow,
-        serverSearchFlow,
-        load,
-    ) { chats, folders, search, serverSearch, l ->
-        val q = search.trim()
+        combine(roomChats, foldersFlow, searchFlow, serverSearchFlow, load) { chats, folders, search, serverSearch, l ->
+            BaseUi(chats, folders, search, serverSearch, l)
+        },
+        combine(tagsFlow, tagFilterFlow) { tags, tagFilter -> TagUi(tags, tagFilter) },
+        combine(tagEditorChatIdFlow, tagEditorTagsFlow) { chatId, tags -> EditorUi(chatId, tags) },
+    ) { base, tagUi, editorUi ->
+        val q = base.search.trim()
+        val searched = when {
+            q.isBlank() -> base.chats
+            base.serverSearch != null -> base.serverSearch
+            else -> base.chats.filter { it.title.contains(q, ignoreCase = true) }
+        }
         UiState(
-            chats = when {
-                q.isBlank() -> chats
-                serverSearch != null -> serverSearch
-                else -> chats.filter { it.title.contains(q, ignoreCase = true) }
-            },
-            folders = if (q.isBlank()) folders else folders.filter { it.name.contains(q, ignoreCase = true) },
-            loading = l.loading,
-            error = l.error,
-            search = search,
+            chats = tagUi.tagFilter?.let { tf -> searched.filter { it.tags.contains(tf) } } ?: searched,
+            folders = if (q.isBlank()) base.folders else base.folders.filter { it.name.contains(q, ignoreCase = true) },
+            loading = base.load.loading,
+            error = base.load.error,
+            search = base.search,
+            tags = tagUi.tags,
+            tagFilter = tagUi.tagFilter,
+            tagEditorChatId = editorUi.chatId,
+            tagEditorTags = editorUi.tags,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState())
 
@@ -134,6 +172,70 @@ class ChatsHomeViewModel @Inject constructor(
 
     fun setSearch(q: String) {
         searchFlow.value = q
+    }
+
+    // ── C3 · tags (filter + manual tagging) ──────────────────────────────────
+
+    /** GET /api/v1/chats/all/tags → the filter chips + editor suggestions.
+     *  Independent fetch (defaults-chain rule): a failure never blanks the list. */
+    fun refreshTags() {
+        viewModelScope.launch {
+            tagsFlow.value = runCatching { chats.allTags() }
+                .getOrElse { e ->
+                    timber.log.Timber.w(e, "tags fetch failed")
+                    tagsFlow.value
+                }
+        }
+    }
+
+    /** Toggle the tag filter (a tag NAME); null clears it. */
+    fun setTagFilter(tag: String?) {
+        tagFilterFlow.value = if (tagFilterFlow.value == tag) null else tag
+    }
+
+    /** Open the tag editor for [chatId]: load its server tags (GET /{id}/tags). */
+    fun openTagEditor(chatId: String) {
+        tagEditorChatIdFlow.value = chatId
+        tagEditorTagsFlow.value = emptyList()
+        viewModelScope.launch {
+            tagEditorTagsFlow.value = runCatching { chats.chatTags(chatId).map { it.name } }
+                .getOrDefault(emptyList())
+        }
+    }
+
+    fun closeTagEditor() {
+        tagEditorChatIdFlow.value = null
+        tagEditorTagsFlow.value = emptyList()
+    }
+
+    /** POST /{id}/tags {name} → persist the refreshed names to Room + refresh chips. */
+    fun addTag(chatId: String, name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            runCatching { chats.addTag(chatId, trimmed) }
+                .onSuccess { rows ->
+                    val names = rows.map { it.name }
+                    repository.setChatTags(chatId, names)
+                    tagEditorTagsFlow.value = names
+                }
+                .onFailure { timber.log.Timber.w(it, "addTag failed") }
+            refreshTags()
+        }
+    }
+
+    /** DELETE /{id}/tags {name} → persist the refreshed names to Room + refresh chips. */
+    fun deleteTag(chatId: String, name: String) {
+        viewModelScope.launch {
+            runCatching { chats.deleteTag(chatId, name) }
+                .onSuccess { rows ->
+                    val names = rows.map { it.name }
+                    repository.setChatTags(chatId, names)
+                    tagEditorTagsFlow.value = names
+                }
+                .onFailure { timber.log.Timber.w(it, "deleteTag failed") }
+            refreshTags()
+        }
     }
 
     fun refresh() {

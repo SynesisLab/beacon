@@ -518,7 +518,7 @@ keeps it, the phone doesn't pretend. All endpoint shapes still obey
 | List pages | GET /api/v1/chats/?page=N | Chats home date groups | live |
 | Pin / Archive / Delete | /pin, /archive, DELETE | row-actions sheet (one shared sheet) | live |
 | Server-side search | GET /api/v1/chats/search | home + sidebar search field (debounced; Room fallback offline) | live |
-| Tags | socket `chat:tags` events → Room row → chip row under the chat title (read-only; manual tagging needs `chats/{id}/tags` write verification) | chips under title live; tag filters + manual tagging open | live (chips) |
+| Tags | socket `chat:tags` events → Room row → chip row under the chat title; C3 · manual tagging via `POST`/`DELETE /chats/{id}/tags` {name} (chat ⋯ menu → "Tags" editor: removable chips + add input + allTags suggestions) + tag filter chips on Chats home (`GET /chats/all/tags`) | chips under title + tag editor + filter chips live | live |
 | Auto title | room chat:title | top context-chip text | live |
 | Folders CRUD + folder chats | /api/v1/folders/*, /chats/folder/{id} | Chats home Folders section (+ header ＋) | live |
 | Move to folder | folderId via full-tree save | row-actions "Move" | live |

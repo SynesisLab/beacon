@@ -88,6 +88,10 @@ data class Params(
 @Serializable
 data class Features(
     val image_generation: Boolean = false,
+    /** B14: the generate_video builtin rides when toggled on (Chat.svelte
+     *  getFeatures:5420-5426 sends video_generation true/{model}/false — the
+     *  plain-Boolean mirror of image_generation). */
+    val video_generation: Boolean = false,
     val web_search: Boolean = false,
     val code_interpreter: Boolean = false,
     /** Open Terminal attach flag. Nullable on purpose: explicitNulls=false

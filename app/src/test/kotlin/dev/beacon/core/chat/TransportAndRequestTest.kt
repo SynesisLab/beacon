@@ -125,6 +125,26 @@ class CompletionRequestEncodeTest {
     }
 
     @Test
+    fun videoGenerationRidesFeatures() {
+        // B14: features.video_generation mirrors image_generation — a plain
+        // Boolean that ALWAYS serializes (encodeDefaults=true; the web's
+        // getFeatures sends true/{model}/false, Chat.svelte:5420-5426).
+        val plain = CompletionRequests.encode(
+            CompletionRequest(model = "m1", messages = listOf(ProjectionMessage.user("hi")), id = "a1"),
+        )
+        assertTrue(plain.contains("\"video_generation\":false"))
+        val on = CompletionRequests.encode(
+            CompletionRequest(
+                model = "m1",
+                messages = listOf(ProjectionMessage.user("hi")),
+                id = "a1",
+                features = Features(video_generation = true),
+            ),
+        )
+        assertTrue(on.contains("\"video_generation\":true"))
+    }
+
+    @Test
     fun reasoningEffortRidesParams() {
         // params.reasoning_effort — wire-verified (Chat.svelte:4420-4495;
         // docs/interface-mapping.md "reasoning effort = request params.reasoning_effort").

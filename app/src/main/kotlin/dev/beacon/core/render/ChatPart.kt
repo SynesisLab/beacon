@@ -72,7 +72,17 @@ sealed interface ChatPart {
     /** Full source list when known; count-only pill otherwise (M2-1 envelope shape). */
     data class Citations(val items: List<Source>, val reportedCount: Int? = null) : ChatPart
     data class Status(val text: String, val done: Boolean) : ChatPart
-    data class GeneratedImage(val url: String, val prompt: String? = null) : ChatPart
+
+    /**
+     * A generated image / video on the message's `files` array (B14). The wire
+     * entry is `{type:'image'|'video', id, url, name, content_type}` where `url`
+     * is the relative `/api/v1/files/{id}/content` path (needs the Bearer via
+     * get_verified_user, files.py:836) — the UI fetches it authenticated and
+     * renders inline (web parity: ResponseMessage.svelte:810-824 renders
+     * `<Image src>` / `<video src controls>`).
+     */
+    data class GeneratedImage(val fileId: String, val url: String, val name: String?, val mime: String) : ChatPart
+    data class GeneratedVideo(val fileId: String, val url: String, val name: String?, val mime: String) : ChatPart
     data class FollowUps(val items: List<String>) : ChatPart
 
     /**

@@ -78,13 +78,15 @@ key, recovery codes) → model pick.
 - Encrypted channels (B13): 🔒 topbar action in ChannelChatScreen gated by `features.enable_encrypted_channels` (main.py:2533) → `channel/{id}/encrypted` route. E2EE chat over the Socket.IO relay (`encryption:<action>` emits, `encryption:event` receives): status→start/join→bind (per-member 32-byte AES-256 key)→candidate/admit→welcome→mls packets; messages ride the socket only, never saved server-side. The symmetric core is ported from the web's vendored WASM Session (`core/encryption/E2eeCrypto.kt`, `feature/surfaces/EncryptedChannelScreen.kt`; web parity Channel.svelte:596-601; proofs: protocol-notes §Encrypted channels)
 - Playground (B15): ▶ sidebar row gated by the ADMIN role (Sidebar.svelte:486-487 — NOT a config flag) → `surface/playground`. Three tabs (Chat / Completions / Images, web parity Playground.svelte:60-90): ephemeral streaming chat + text completion ride the SAME `/api/chat/completions` SSE transport as the main chat (no Room/branches); Images POSTs `/api/v1/images/generations` {prompt} → url rows (`feature/playground/`; proofs: protocol-notes §Playground)
 - Tether (B16): device-side realtime feed — NO UI row. `core/network/tether/` keeps `WS /api/v1/tether/connect` alive while signed in with a renewable session (AuthMethod.Password) AND `features.tether` (main.py:2498): hello→ready handshake, binary relay frames decoded, presence/drops/lastCloseCode exposed; 4001 marks auth expired (re-auth banner drives reconnect), transient drops retry after 10 s. While connected the phone appears as a machine row `tether:<connection_id>` (utils/tether.py:558-583) and the server's model cache stays fresh (tether.py:25-31). Proofs: protocol-notes §Tether
+- Video generation (B14): the `generate_video` builtin rides `features.video_generation` (a plain Boolean mirroring image_generation; Chat.svelte:5420-5426), gated by `enable_video_generation` (main.py:2555) → the ⊕ sheet's "Video gen" chip. The builtin emits `chat:message:files` {files:[{type:'video'|'image'|'file', id, url, name, content_type}]} (builtin.py:494-501); the message's files array parses into GeneratedVideo/GeneratedImage/File parts and renders inline (authenticated fetch → cache → Media3/bitmap; web parity ResponseMessage.svelte:810-824). Proofs: protocol-notes §Video generation
 
 ### Rendering pipeline (§4 contract)
 
 `core/render/ChatPart.kt` — sealed `ChatPart` { Markdown, Reasoning, ToolCall,
 AgentCall(callId, name, view: AgentView — Command/Read/Edit/Search/ListDir/
 Web/Fetch/Program), HtmlCard(kind: Artifact/Mermaid/Chart/Embed), File,
-Citations, Status, GeneratedImage, FollowUps } + `DetailRun` grouping.
+Citations, Status, GeneratedImage, GeneratedVideo, FollowUps } + `DetailRun`
+grouping.
 Sources: streaming segmenter `core/render/Segmenter.kt` (markdown→parts;
 reasoning/code `<details>` lift) and stored output folds
 `core/render/PartBuilder.kt` (`function_call` / `function_call_output` +

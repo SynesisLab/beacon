@@ -8,6 +8,8 @@ data: {"type":"chat:completion","data":{"done":false,"output":[{"type":"message"
 
 data: {"type":"chat:message:follow_ups","data":{"follow_ups":["What next?","Show me code"]}}
 
+data: {"type":"chat:message:files","data":{"files":[{"type":"video","id":"vid_1","url":"/api/v1/files/vid_1/content","name":"generated-video.mp4","content_type":"video/mp4"},{"type":"image","id":"img_1","url":"/api/v1/files/img_1/content","name":"generated-image.png","content_type":"image/png"}]}}
+
 data: {"type":"chat:title","data":"New chat"}
 
 data: {"type":"chat:tags","data":["tag-one","tag-two"]}

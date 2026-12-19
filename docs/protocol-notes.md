@@ -960,3 +960,29 @@ Beacon deltas:
   (`/me/drive/root/children`) and renders a tappable file list (folder
   navigation + multi-select) instead. Personal/business sign-in buttons render
   per configured client (the web's tab, InputMenu.svelte:899).
+
+## Video generation: generate_video + message files (2026-12-19, gap-analysis Phase 6 B14)
+
+- **Wire flag** — the request's `features.video_generation` is a plain Boolean
+  mirroring `image_generation` (Chat.svelte:5420-5426 getFeatures sends
+  `true`/`{model}`/`false`; Beacon sends the Boolean, encodeDefaults=true so it
+  always rides). Gate: `enable_video_generation` (main.py:2555
+  `video_generation.enable`); the composer chip hides when the gate is off.
+- **Emission** — the `generate_video` builtin persists the finished video to the
+  message (`Chats.add_message_files_by_id_and_message_id`, builtin.py:483-487)
+  and emits `{type:'chat:message:files', data:{files:[{type:'video', id, url,
+  name, content_type}]}}` (builtin.py:494-501). `generate_image` emits the same
+  shape with `type:'image'`. The `url` is the relative
+  `/api/v1/files/{id}/content` path (needs the Bearer via get_verified_user,
+  files.py:836) — the UI fetches it authenticated.
+- **Render** — the message's `files` array renders inline (web parity
+  ResponseMessage.svelte:810-824: `<Image src>` / `<video src controls>`).
+  `PartBuilder.addFilePart` splits entries: video→GeneratedVideo, image→
+  GeneratedImage, file→File (the display_file chip affordance). The UI fetches
+  the authenticated url → cache → inline Media3/bitmap (PartsView
+  GeneratedImagePane/GeneratedVideoPane); a tappable chip stands in while the
+  fetch is pending / on failure.
+- **Persistence** — the files array rides `meta["files"]` (Room) so repaints
+  render the media parts (ChatReconciler/ChatRepository toEntity carry it;
+  ChatEngine.renderOf parses it). The server owns persistence; the post-turn
+  refreshServerChat adopts the message's files array.

@@ -66,6 +66,53 @@ class PartBuilderTest {
     }
 
     @Test
+    fun messageFiles_renderAsMediaParts() {
+        // B14: the message's files array renders inline (web parity
+        // ResponseMessage.svelte:810-824) — video→GeneratedVideo, image→
+        // GeneratedImage, file→File (the display_file chip affordance).
+        val parts = PartBuilder.build(
+            FoldedMessage(
+                contentMd = "Here is your video",
+                files = fileObjects(
+                    """{"type":"video","id":"vid_1","url":"/api/v1/files/vid_1/content","name":"generated-video.mp4","content_type":"video/mp4"}""",
+                    """{"type":"image","id":"img_1","url":"/api/v1/files/img_1/content","name":"generated-image.png","content_type":"image/png"}""",
+                    """{"type":"file","id":"file_1","url":"/api/v1/files/file_1/content","name":"report.pdf","content_type":"application/pdf"}""",
+                ),
+            ),
+        )
+        val video = parts.filterIsInstance<ChatPart.GeneratedVideo>().single()
+        assertEquals("vid_1", video.fileId)
+        assertEquals("/api/v1/files/vid_1/content", video.url)
+        assertEquals("generated-video.mp4", video.name)
+        assertEquals("video/mp4", video.mime)
+        val image = parts.filterIsInstance<ChatPart.GeneratedImage>().single()
+        assertEquals("img_1", image.fileId)
+        assertEquals("image/png", image.mime)
+        val file = parts.filterIsInstance<ChatPart.File>().single()
+        assertEquals("file_1", file.fileId)
+        assertEquals(FileViewer.Pdf, file.viewer)
+    }
+
+    @Test
+    fun messageFiles_contentTypeFallback_toleratesMissingTypeTag() {
+        // The type tag is authoritative when present; the mime prefix is the
+        // tolerant fallback (content_type alone routes video/image).
+        val parts = PartBuilder.build(
+            FoldedMessage(
+                files = fileObjects(
+                    """{"id":"v","url":"/u","content_type":"video/mp4"}""",
+                    """{"id":"i","url":"/u","content_type":"image/png"}""",
+                ),
+            ),
+        )
+        assertEquals(1, parts.filterIsInstance<ChatPart.GeneratedVideo>().size)
+        assertEquals(1, parts.filterIsInstance<ChatPart.GeneratedImage>().size)
+    }
+
+    private fun fileObjects(vararg jsons: String): List<kotlinx.serialization.json.JsonObject> =
+        jsons.map { json.parseToJsonElement(it) as kotlinx.serialization.json.JsonObject }
+
+    @Test
     fun toolCall_pairsWithItsOutput() {
         val parts = PartBuilder.build(
             FoldedMessage(

@@ -27,6 +27,16 @@ sealed interface StreamEvent {
     /** type:chat:message:follow_ups — data {follow_ups: […]} (middleware.py:3630-3641). */
     data class FollowUps(val items: List<String>) : StreamEvent
 
+    /**
+     * type:chat:message:files — data {files: [{type:'video'|'image'|'file',
+     *  id, url, name, content_type}]}. The generate_video/generate_image
+     *  builtins emit this (builtin.py:494-501) after persisting the files to
+     *  the message; the web renders message.files inline (ResponseMessage
+     *  .svelte:810-824). B14 folds these into GeneratedVideo/GeneratedImage
+     *  parts.
+     */
+    data class MessageFiles(val files: JsonArray) : StreamEvent
+
     /** type:chat:title — data is the plain title string (middleware.py:3694-3715). */
     data class TitleUpdate(val title: String) : StreamEvent
 
@@ -164,6 +174,12 @@ class OwuiStreamParser(
             "chat:message:follow_ups" -> {
                 val items = ((obj["data"] as? JsonObject)?.get("follow_ups") as? JsonArray)?.stringList().orEmpty()
                 return listOf(StreamEvent.FollowUps(items))
+            }
+            "chat:message:files" -> {
+                // B14: generate_video/generate_image emit the finished files
+                // (builtin.py:494-501); fold them into media parts live.
+                val files = (obj["data"] as? JsonObject)?.get("files") as? JsonArray
+                return if (files != null && files.isNotEmpty()) listOf(StreamEvent.MessageFiles(files)) else emptyList()
             }
             "chat:title" -> {
                 val title = (obj["data"] as? JsonPrimitive)?.content

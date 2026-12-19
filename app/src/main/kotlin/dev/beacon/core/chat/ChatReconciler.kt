@@ -95,6 +95,10 @@ object ChatReconciler {
             followUps?.takeIf { it.isNotEmpty() }?.let {
                 put("followUps", kotlinx.serialization.json.buildJsonArray { it.forEach { item -> add(kotlinx.serialization.json.JsonPrimitive(item)) } }.toString())
             }
+            // B14: the message's files array (generated media + uploads) rides
+            // meta so repaints render the media parts (renderOf parses it).
+            (files as? kotlinx.serialization.json.JsonArray)?.takeIf { it.isNotEmpty() }
+                ?.let { put("files", it.toString()) }
             // B1 internal rows (subagents.py:534): carry the delegation-report
             // meta so ChatEngine can render the structured rows.
             putAll(internalMeta)

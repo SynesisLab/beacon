@@ -76,6 +76,17 @@ class OwuiStreamParserTest {
             listOf("What next?", "Show me code"),
             list.filterIsInstance<StreamEvent.FollowUps>().single().items,
         )
+        // B14 · chat:message:files (builtin.py:494-501): the generate_video/
+        // generate_image builtins emit the finished files; the fold carries the
+        // raw array for PartBuilder to split into media parts.
+        val messageFiles = list.filterIsInstance<StreamEvent.MessageFiles>().single()
+        assertEquals(2, messageFiles.files.size)
+        val videoEntry = messageFiles.files[0] as kotlinx.serialization.json.JsonObject
+        assertEquals("video", (videoEntry["type"] as kotlinx.serialization.json.JsonPrimitive).content)
+        assertEquals("vid_1", (videoEntry["id"] as kotlinx.serialization.json.JsonPrimitive).content)
+        assertEquals("/api/v1/files/vid_1/content", (videoEntry["url"] as kotlinx.serialization.json.JsonPrimitive).content)
+        val imageEntry = messageFiles.files[1] as kotlinx.serialization.json.JsonObject
+        assertEquals("image", (imageEntry["type"] as kotlinx.serialization.json.JsonPrimitive).content)
         assertEquals("New chat", list.filterIsInstance<StreamEvent.TitleUpdate>().single().title)
         assertEquals(
             listOf("tag-one", "tag-two"),

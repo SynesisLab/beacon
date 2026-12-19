@@ -358,6 +358,9 @@ data class OwuiModelMeta(
 data class Capabilities(
     val web_search: Boolean? = null,
     val image_generation: Boolean? = null,
+    /** B14: the model declares the generate_video builtin (web MessageInput
+     *  ModelCapability union includes 'video_generation'). */
+    val video_generation: Boolean? = null,
     val code_interpreter: Boolean? = null,
     /** Open Terminal (web MessageInput.svelte ModelCapability union: 'terminal').
      *  Dropped silently before → a terminal-capable model never seeded the

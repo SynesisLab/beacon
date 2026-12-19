@@ -10,6 +10,7 @@ import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -1429,6 +1430,7 @@ private fun BeaconChatSurface(
                 },
                 onToggleWeb = vm::toggleWebSearch,
                 onToggleImage = vm::toggleImageGeneration,
+                onToggleVideo = vm::toggleVideoGeneration,
                 onToggleCode = vm::toggleCodeInterpreter,
                 terminalServers = terminalServers,
                 selectedTerminalId = selectedTerminal,
@@ -1608,6 +1610,8 @@ private fun AddToChatSheet(
     onOneDrive: () -> Unit = {},
     onToggleWeb: () -> Unit,
     onToggleImage: () -> Unit,
+    /** B14 · the generate_video builtin chip (gated by enable_video_generation). */
+    onToggleVideo: () -> Unit = {},
     onToggleCode: () -> Unit,
     terminalServers: List<dev.beacon.core.api.Machine> = emptyList(),
     selectedTerminalId: String? = null,
@@ -1684,6 +1688,14 @@ private fun AddToChatSheet(
                         label = "Image gen",
                         selected = toggles.imageGeneration,
                         onClick = onToggleImage,
+                    )
+                }
+                if (gate?.enable_video_generation == true) {
+                    AddToChatFeatureChip(
+                        icon = Icons.Outlined.Videocam,
+                        label = "Video gen",
+                        selected = toggles.videoGeneration,
+                        onClick = onToggleVideo,
                     )
                 }
                 if (gate?.enable_code_interpreter == true && !toggles.openTerminal) {

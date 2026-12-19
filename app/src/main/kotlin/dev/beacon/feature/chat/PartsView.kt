@@ -1,6 +1,7 @@
 package dev.beacon.feature.chat
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -24,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,13 +34,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.beacon.core.network.await
 import okhttp3.OkHttpClient
 
 /**
@@ -126,7 +134,8 @@ private fun RenderPart(
                 else -> HtmlCardPlaceholder(part)
             }
         is dev.beacon.core.render.ChatPart.File -> FileChip(part, host.onOpenFile)
-        is dev.beacon.core.render.ChatPart.GeneratedImage -> Unit // M2: generation rendering next
+        is dev.beacon.core.render.ChatPart.GeneratedImage -> GeneratedImagePane(part, host)
+        is dev.beacon.core.render.ChatPart.GeneratedVideo -> GeneratedVideoPane(part, host)
         is dev.beacon.core.render.ChatPart.Compaction -> CompactionRow(part)
     }
 }
@@ -313,6 +322,132 @@ private fun FileChip(
                     } else {
                         part.mime
                     },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+            Text(
+                "Open",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+            )
+        }
+    }
+}
+
+/**
+ * B14 · authenticated fetch → cache file for a generated media part. The wire
+ * `url` is the relative /api/v1/files/{id}/content path (needs the Bearer via
+ * get_verified_user, files.py:836); [httpClient] attaches it same-origin. The
+ * cached file survives recomposition + app restarts (cache-dir keyed by id).
+ */
+@Composable
+private fun rememberCachedMedia(
+    fileId: String,
+    url: String,
+    httpClient: OkHttpClient?,
+    instanceUrl: String?,
+): java.io.File? {
+    val context = LocalContext.current
+    var file by remember(fileId, url) { mutableStateOf<java.io.File?>(null) }
+    LaunchedEffect(fileId, url, httpClient, instanceUrl) {
+        val cached = java.io.File(context.cacheDir, "files/gen-$fileId")
+        if (cached.exists() && cached.length() > 0) {
+            file = cached
+            return@LaunchedEffect
+        }
+        val client = httpClient ?: return@LaunchedEffect
+        val resolved = when {
+            url.startsWith("http") -> url
+            instanceUrl != null -> instanceUrl.trimEnd('/') + url
+            else -> return@LaunchedEffect
+        }
+        runCatching {
+            val request = okhttp3.Request.Builder().url(resolved).get().build()
+            client.newCall(request).await().use { response ->
+                if (response.isSuccessful) {
+                    cached.parentFile?.mkdirs()
+                    response.body?.byteStream()?.use { input ->
+                        cached.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    file = cached.takeIf { it.length() > 0 }
+                }
+            }
+        }
+    }
+    return file
+}
+
+/** B14 · generated image inline (web parity `<Image src>`, ResponseMessage
+ *  .svelte:812). Fetches the authenticated url → cache → bitmap; a chip
+ *  placeholder (tap → file viewer) stands in while fetching / on failure. */
+@Composable
+private fun GeneratedImagePane(part: dev.beacon.core.render.ChatPart.GeneratedImage, host: PartHost) {
+    val file = rememberCachedMedia(part.fileId, part.url, host.httpClient, host.instanceUrl)
+    val bitmap = remember(file) {
+        file?.let { runCatching { android.graphics.BitmapFactory.decodeFile(it.absolutePath)?.asImageBitmap() }.getOrNull() }
+    }
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap,
+            contentDescription = part.name ?: "Generated image",
+            contentScale = ContentScale.FillWidth,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 320.dp)
+                .clip(RoundedCornerShape(12.dp)),
+        )
+    } else {
+        MediaChipPlaceholder("🖼️", part.name ?: "Generated image", part.mime, host.onOpenFile, part.fileId)
+    }
+}
+
+/** B14 · generated video inline (web parity `<video controls>`, ResponseMessage
+ *  .svelte:815-822). Fetches the authenticated url → cache → Media3 player
+ *  card; a chip placeholder stands in while fetching / on failure. */
+@Composable
+private fun GeneratedVideoPane(part: dev.beacon.core.render.ChatPart.GeneratedVideo, host: PartHost) {
+    val file = rememberCachedMedia(part.fileId, part.url, host.httpClient, host.instanceUrl)
+    if (file != null) {
+        dev.beacon.core.speech.Media3Card(
+            localFile = file,
+            mime = part.mime,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    } else {
+        MediaChipPlaceholder("▶️", part.name ?: "Generated video", part.mime, host.onOpenFile, part.fileId)
+    }
+}
+
+/** The fetch-pending / fetch-failed fallback: a tappable chip that opens the
+ *  file viewer (the same affordance as a display_file chip). */
+@Composable
+private fun MediaChipPlaceholder(
+    emoji: String,
+    name: String,
+    mime: String,
+    onOpenFile: (fileId: String, name: String, mime: String, terminalServerId: String?, terminalPath: String?) -> Unit,
+    fileId: String,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onOpenFile(fileId, name, mime, null, null) },
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(12.dp),
+        ) {
+            Text(emoji, style = MaterialTheme.typography.titleMedium)
+            Column(Modifier.weight(1f)) {
+                Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                Text(
+                    mime,
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

@@ -33,6 +33,10 @@ data class FoldedMessage(
     val followUps: List<String> = emptyList(),
     /** message.embeds — inline HTML tool documents (middleware.py:752-840). */
     val embeds: List<String> = emptyList(),
+    /** The message's `files` array (B14): generated image/video entries + file
+     *  entries. Parsed into [ChatPart.GeneratedImage]/[ChatPart.GeneratedVideo]/
+     *  [ChatPart.File] by [build] (web parity ResponseMessage.svelte:810-824). */
+    val files: List<JsonObject> = emptyList(),
     val streaming: Boolean = false,
 )
 
@@ -83,11 +87,48 @@ object PartBuilder {
             )
         }
 
+        // B14: the message's `files` array renders inline (web parity
+        // ResponseMessage.svelte:810-824) — generated images/videos as media
+        // parts, plain file entries as file chips.
+        m.files.forEach { file -> addFilePart(file)?.let { add(it) } }
+
         if (m.sourceCount > 0) {
             add(ChatPart.Citations(items = emptyList(), reportedCount = m.sourceCount))
         }
         if (m.followUps.isNotEmpty()) {
             add(ChatPart.FollowUps(m.followUps))
+        }
+    }
+
+    /**
+     * One `message.files` entry → a render part (B14). The wire entry is
+     * `{type:'image'|'video'|'file', id, url, name, content_type}` (the web
+     * filters `['image','video','file']` and renders each — ResponseMessage
+     * .svelte:810-824). `content_type`/`mime_type` both seen; the type tag is
+     * authoritative when present, the mime prefix is the tolerant fallback.
+     */
+    private fun addFilePart(file: JsonObject): ChatPart? {
+        val type = (file["type"] as? JsonPrimitive)?.content
+        val mime = (
+            (file["content_type"] as? JsonPrimitive)?.content
+                ?: (file["mime_type"] as? JsonPrimitive)?.content
+            )?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
+        val id = (file["id"] as? JsonPrimitive)?.content.orEmpty()
+        val url = (file["url"] as? JsonPrimitive)?.content.orEmpty()
+        val name = (file["name"] as? JsonPrimitive)?.content
+        return when {
+            type == "video" || mime.startsWith("video/") ->
+                ChatPart.GeneratedVideo(id, url, name, mime)
+            type == "image" || mime.startsWith("image/") ->
+                ChatPart.GeneratedImage(id, url, name, mime)
+            type == "file" ->
+                ChatPart.File(
+                    fileId = id,
+                    name = name ?: "file",
+                    mime = mime,
+                    viewer = DisplayFile.viewerForMime(mime),
+                )
+            else -> null
         }
     }
 

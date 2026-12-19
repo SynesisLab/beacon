@@ -203,6 +203,7 @@ class ChatViewModel @Inject constructor(
             toggles.value = Toggles(
                 webSearch = "web" in seedIds,
                 imageGeneration = "image" in seedIds,
+                videoGeneration = "video" in seedIds,
                 codeInterpreter = "code" in seedIds,
                 openTerminal = "terminal" in seedIds,
             )
@@ -248,6 +249,7 @@ class ChatViewModel @Inject constructor(
                     buildList {
                         if (toggles.value.webSearch) add("web")
                         if (toggles.value.imageGeneration) add("image")
+                        if (toggles.value.videoGeneration) add("video")
                         if (toggles.value.codeInterpreter) add("code")
                         if (toggles.value.openTerminal) add("terminal")
                     },
@@ -258,6 +260,7 @@ class ChatViewModel @Inject constructor(
                         if (gate != null) {
                             if (gate.enable_web_search == true) add("web")
                             if (gate.enable_image_generation == true) add("image")
+                            if (gate.enable_video_generation == true) add("video")
                             if (gate.enable_code_interpreter == true) add("code")
                             if (gate.machinesEnabled == true) add("tool_servers")
                         }
@@ -274,6 +277,7 @@ class ChatViewModel @Inject constructor(
         return dev.beacon.core.api.dto.Features(
             enable_web_search = "web" in csv,
             enable_image_generation = "image" in csv,
+            enable_video_generation = "video" in csv,
             enable_code_interpreter = "code" in csv,
             enable_tool_servers = "tool_servers" in csv,
         )
@@ -335,6 +339,9 @@ class ChatViewModel @Inject constructor(
     data class Toggles(
         val webSearch: Boolean = false,
         val imageGeneration: Boolean = false,
+        /** B14: the generate_video builtin rides the next send (request
+         *  features.video_generation); gated by enable_video_generation. */
+        val videoGeneration: Boolean = false,
         val codeInterpreter: Boolean = false,
         /** Open Terminal attach (⊕ sheet): the next send carries the selected
          *  terminal server (terminal_id + features.open_terminal). */
@@ -347,6 +354,10 @@ class ChatViewModel @Inject constructor(
 
     fun toggleImageGeneration() {
         toggles.value = toggles.value.copy(imageGeneration = !toggles.value.imageGeneration)
+    }
+
+    fun toggleVideoGeneration() {
+        toggles.value = toggles.value.copy(videoGeneration = !toggles.value.videoGeneration)
     }
 
     fun toggleCodeInterpreter() {
@@ -416,6 +427,7 @@ class ChatViewModel @Inject constructor(
         return dev.beacon.core.chat.Features(
             web_search = toggles.value.webSearch && (configFeaturesFlow.value?.enable_web_search ?: true),
             image_generation = toggles.value.imageGeneration && (configFeaturesFlow.value?.enable_image_generation ?: true),
+            video_generation = toggles.value.videoGeneration && (configFeaturesFlow.value?.enable_video_generation ?: true),
             code_interpreter = toggles.value.codeInterpreter && (configFeaturesFlow.value?.enable_code_interpreter ?: true),
             open_terminal = if (terminalRides) true else null,
         )
@@ -602,11 +614,13 @@ class ChatViewModel @Inject constructor(
         val legacyKey = when (feature) {
             "web_search" -> "webSearchEnabled"
             "image_generation" -> "imageGenerationEnabled"
+            "video_generation" -> "videoGenerationEnabled"
             else -> feature
         }
         return when (feature) {
             "web_search" -> ui["webSearch"]
             "image_generation" -> ui["imageGeneration"]
+            "video_generation" -> ui["videoGeneration"]
             else -> null
         }?.let { alwaysOn(it) } == true ||
             alwaysOn(ui[legacyKey])
@@ -629,6 +643,7 @@ class ChatViewModel @Inject constructor(
             gate?.let { f -> when (feature) {
                 "web_search" -> f.enable_web_search
                 "image_generation" -> f.enable_image_generation
+                "video_generation" -> f.enable_video_generation
                 "code_interpreter" -> f.enable_code_interpreter
                 "open_terminal" -> f.machinesEnabled
                 else -> false
@@ -637,6 +652,7 @@ class ChatViewModel @Inject constructor(
         val capable = { feature: String -> when (feature) {
             "web_search" -> caps?.web_search
             "image_generation" -> caps?.image_generation
+            "video_generation" -> caps?.video_generation
             "code_interpreter" -> caps?.code_interpreter
             // model.capabilities.terminal — the Open Terminal default-on flag
             // (MessageInput.svelte's ModelCapability union: 'terminal').
@@ -669,6 +685,7 @@ class ChatViewModel @Inject constructor(
         toggles.value = Toggles(
             webSearch = on("web_search") || toggles.value.webSearch,
             imageGeneration = on("image_generation") || toggles.value.imageGeneration,
+            videoGeneration = on("video_generation") || toggles.value.videoGeneration,
             // Web parity (MessageInput.svelte:1015): terminal and code
             // interpreter are mutually exclusive — terminal active wins.
             codeInterpreter = !terminalOn && (on("code_interpreter") || toggles.value.codeInterpreter),

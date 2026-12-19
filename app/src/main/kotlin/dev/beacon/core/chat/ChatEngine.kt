@@ -186,6 +186,11 @@ class ChatEngine(
     private var outputSeen = false
     private var outItems: List<JsonElement> = emptyList()
     private var embedsHtml: List<String> = emptyList()
+    /** B14: `chat:message:files` entries accumulated during the stream (the
+     *  generate_video/generate_image builtins emit them; builtin.py:494-501).
+     *  Folded into GeneratedVideo/GeneratedImage parts live; the server owns
+     *  persistence (refreshServerChat adopts the message's files array). */
+    private var assistantFiles: MutableList<JsonObject> = mutableListOf()
     /** Last fold arrival (any StreamEvent) — the hang-rescue clock (§9.1). */
     private var lastStreamActivityAt = 0L
     private var lastRoomWrite = 0L
@@ -366,6 +371,15 @@ class ChatEngine(
                                         ?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
                                 }.getOrNull().orEmpty()
                             } ?: emptyList(),
+                            // B14: the persisted message files array (the
+                            // reconciler carries it into meta["files"]) renders
+                            // as media/file parts on repaint.
+                            files = entity.meta["files"]?.let { raw ->
+                                runCatching {
+                                    (json.parseToJsonElement(raw) as? kotlinx.serialization.json.JsonArray)
+                                        ?.mapNotNull { it as? kotlinx.serialization.json.JsonObject }
+                                }.getOrNull().orEmpty()
+                            } ?: emptyList(),
                             streaming = !entity.done,
                         ),
                     ),
@@ -407,6 +421,7 @@ class ChatEngine(
                             sourceCount = next.sourceCount,
                             followUps = next.followUps,
                             embeds = embedsHtml,
+                            files = assistantFiles.toList(),
                             streaming = true,
                         ),
                     ),
@@ -850,6 +865,7 @@ class ChatEngine(
         outputSeen = false
         outItems = emptyList()
         embedsHtml = emptyList()
+        assistantFiles.clear()
         pendingDisplayPath = null
         // The hang clock starts at send: a transfer that never yields its first
         // fold is a hang too (flick rescue, §9.1).
@@ -1366,6 +1382,13 @@ class ChatEngine(
             }
             is StreamEvent.FollowUps ->
                 foldPartsFor(assistantMessageId) { it.copy(followUps = event.items) }
+            is StreamEvent.MessageFiles -> {
+                // B14: accumulate the emitted files, then force a re-fold so the
+                // media parts paint live (the identity transform just re-runs
+                // foldPartsFor, which now reads assistantFiles).
+                event.files.mapNotNullTo(assistantFiles) { it as? JsonObject }
+                foldPartsFor(assistantMessageId) { it }
+            }
             is StreamEvent.SourceEmitted ->
                 foldPartsFor(assistantMessageId) { it.copy(sourceCount = it.sourceCount + 1) }
             is StreamEvent.TitleUpdate -> chatId?.let { chat ->

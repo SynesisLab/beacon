@@ -60,6 +60,75 @@ sealed interface MachineRead {
 }
 
 /**
+ * B17 desktop capabilities — GET {prefix}/{id}/desktop (machines.py catch-all
+ * proxy → upstream machine server; Desktop.svelte reads {transport?, audio?,
+ * clipboard?, cursor?}). `transport` picks the wire: "vnc" (default) = RFB over
+ * the /desktop/stream socket, "frames" = JPEG/H.264 frame packets. The booleans
+ * follow the web's null-tolerant reads: clipboardAvailable = (clipboard !==
+ * false), audioAvailable = (audio === true), hideCursor = (cursor === true).
+ */
+@Serializable
+data class DesktopInfo(
+    val transport: String? = null,
+    val audio: Boolean? = null,
+    val clipboard: Boolean? = null,
+    val cursor: Boolean? = null,
+) {
+    val transportOrDefault: String get() = transport ?: "vnc"
+    val clipboardAvailable: Boolean get() = clipboard != false
+    val audioAvailable: Boolean get() = audio == true
+    val hideCursor: Boolean get() = cursor == true
+}
+
+/**
+ * Per-machine feature flags — GET {prefix}/{id}/api/config → {features:{…}}
+ * (src/lib/apis/machines/index.ts:113-133, Tabs.svelte:1880-1891). Missing flags
+ * mean UNSUPPORTED (never probe a new endpoint on an older server): desktop and
+ * browser are shown only when the flag is === true; terminal defaults to
+ * enabled (result.features?.terminal !== false).
+ */
+@Serializable
+data class MachineFeatureFlags(
+    val agents: Boolean? = null,
+    val terminal: Boolean? = null,
+    val browser: Boolean? = null,
+    val desktop: Boolean? = null,
+    val git: Boolean? = null,
+    val events: Boolean? = null,
+) {
+    val terminalSupported: Boolean get() = terminal != false
+    val desktopSupported: Boolean get() = desktop == true
+    val browserSupported: Boolean get() = browser == true
+
+    companion object {
+        /**
+         * The probe-FAILURE value (Tabs.svelte:1881-1884 resets supportsMachine/
+         * Desktop/Browser/Git to false before the request, and the catch leaves
+         * them false): EVERY interactive entry hides — files stay available.
+         * `terminal = false` encodes "hidden" because terminalSupported is
+         * `!= false` (the missing-flag default must stay TRUE for old servers).
+         */
+        fun unsupported(): MachineFeatureFlags = MachineFeatureFlags(terminal = false)
+    }
+}
+
+/**
+ * A browser session row — POST/PATCH/GET {prefix}/{id}/browser/sessions[/{sid}]
+ * (src/lib/apis/machines/browser.ts:5-45). `mode` is "proxy" (server-rendered
+ * page, ridden in a sandboxed frame) or "chrome" (live Chrome over a WS view).
+ * `chrome_available` tells the client whether mode may be switched to chrome.
+ */
+@Serializable
+data class BrowserSession(
+    val id: String,
+    val token: String,
+    val url: String = "",
+    val title: String = "",
+    val mode: String = "proxy",
+    val chrome_available: Boolean = false,
+)
+
+/**
  * Machine FILES surface — server parity, original implementation (GPL:
  * behavior read as spec, code ours).
  *
@@ -108,13 +177,23 @@ class MachinesApi @Inject constructor(
         )
     }
 
-    private suspend fun url(serverId: String, path: String, query: String = ""): Request.Builder {
+    private suspend fun machineUrl(serverId: String, path: String, query: String = ""): String {
         val base = source.instanceUrl() ?: throw OwuiApiException(0, null, "No connected instance")
         // trimEnd: the cached prefix carries a trailing slash for the LIST
         // route; appending "/$serverId" without trimming would build the
-        // SPA-fallback double slash (machines//m-1/…).
-        return Request.Builder().url(joinUrl(base, "${prefix().trimEnd('/')}/$serverId/$path$query"))
+        // SPA-fallback double slash (machines//m-1/…). The id is escaped so
+        // ids with spaces/slashes stay single-segment (m%201, not m 1).
+        return joinUrl(base, "${prefix().trimEnd('/')}/${escape(serverId)}/$path$query")
     }
+
+    private suspend fun url(serverId: String, path: String, query: String = ""): Request.Builder =
+        Request.Builder().url(machineUrl(serverId, path, query))
+
+    /** Path/query segment escape. URLEncoder-based (NOT android.net.Uri) so
+     * plain-JVM API tests exercise these calls without the Android stub.
+     * '+' → '%20' keeps space escaping percent-style (URI, not form). */
+    internal fun escape(segment: String): String =
+        java.net.URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
 
     suspend fun servers(): List<Machine> = withContext(Dispatchers.IO) {
         // The "/" route ONLY: a bare prefix builds /api/v1/machines// — the
@@ -225,6 +304,150 @@ class MachinesApi @Inject constructor(
             val items = obj["ports"] as? kotlinx.serialization.json.JsonArray
                 ?: return@withContext emptyList()
             json.decodeFromJsonElement(ListSerializer(MachinePort.serializer()), items)
+        }
+    }
+
+    // ── B17 · machine streaming (desktop/browser over the machine proxy) ────
+    // The machine server is the external "open_terminal" bridge — its source
+    // is NOT in the open-webui clone, so the WEB CLIENT is the definitive
+    // shape spec (recorded in docs/protocol-notes.md §Machine streaming).
+    // All verbs ride the catch-all proxy (machines.py:589).
+
+    /** B17 · per-machine feature probe — GET {prefix}/{id}/api/config →
+     * {features?: {agents?, terminal?, browser?, desktop?, git?, events?}}
+     * (index.ts:112-133). Failure or unparseable body →
+     * [MachineFeatureFlags.unsupported] (the web resets every entry to false
+     * before the request and the catch leaves them false — hide, don't crash).
+     * A MISSING `features` object keeps the missing-flag default (terminal
+     * shown, rest hidden — Tabs.svelte:1888 reads `features?.terminal !==
+     * false`); desktop/browser only show when === true. */
+    suspend fun machineFeatures(serverId: String): MachineFeatureFlags = withContext(Dispatchers.IO) {
+        client.newCall(url(serverId, "api/config").get().build()).await().use { r ->
+            if (!r.isSuccessful) return@withContext MachineFeatureFlags.unsupported()
+            val obj = runCatching { json.parseToJsonElement(r.body?.string().orEmpty()) as? JsonObject }
+                .getOrNull() ?: return@withContext MachineFeatureFlags.unsupported()
+            val features = obj["features"] as? JsonObject
+                ?: return@withContext MachineFeatureFlags() // missing → terminal default-shown
+            runCatching { json.decodeFromJsonElement(MachineFeatureFlags.serializer(), features) }
+                .getOrDefault(MachineFeatureFlags.unsupported())
+        }
+    }
+
+    /** B17 · desktop capabilities — GET {prefix}/{id}/desktop → {transport?,
+     * audio?, clipboard?, cursor?} (Desktop.svelte reads exactly these four;
+     * transport defaults to "vnc"). Unsuccessful or malformed → defaults. */
+    suspend fun desktopInfo(serverId: String): DesktopInfo = withContext(Dispatchers.IO) {
+        client.newCall(url(serverId, "desktop").get().build()).await().use { r ->
+            if (!r.isSuccessful) return@withContext DesktopInfo()
+            runCatching { json.decodeFromString(DesktopInfo.serializer(), r.body?.string().orEmpty()) }
+                .getOrDefault(DesktopInfo())
+        }
+    }
+
+    /** B17 · create a browser session — POST {prefix}/{id}/browser/sessions
+     * {url} (browser.ts:16-29). When chrome_available and mode != "chrome"
+     * the web PATCHes mode:"chrome"; on failure it PATCHes mode:"proxy" back
+     * and that result wins (if the reset also fails the web throws — here
+     * null). Returns the session row. */
+    suspend fun createBrowserSession(machineId: String, url: String = ""): BrowserSession? =
+        withContext(Dispatchers.IO) {
+            val created = postBrowser(machineId, "browser/sessions", buildJsonObject { put("url", url) })
+                ?: return@withContext null
+            if (!created.chrome_available || created.mode == "chrome") return@withContext created
+            return@withContext patchBrowser(machineId, created.id, buildJsonObject { put("mode", "chrome") })
+                ?: patchBrowser(machineId, created.id, buildJsonObject { put("mode", "proxy") })
+        }
+
+    /** B17 · PATCH {prefix}/{id}/browser/sessions/{sid} {url?, title?, mode?,
+     * active?, chat_id?} (browser.ts:31-44) → the updated session row. */
+    suspend fun patchBrowserSession(machineId: String, sessionId: String, fields: JsonObject): BrowserSession? =
+        withContext(Dispatchers.IO) { patchBrowser(machineId, sessionId, fields) }
+
+    /** B17 · GET {prefix}/{id}/browser/sessions/{sid} (browser.ts:12-13). */
+    suspend fun getBrowserSession(machineId: String, sessionId: String): BrowserSession? =
+        withContext(Dispatchers.IO) {
+            client.newCall(
+                url(machineId, "browser/sessions/${escape(sessionId)}").get().build()
+            ).await().use { r ->
+                if (!r.isSuccessful) return@withContext null
+                runCatching { json.decodeFromString(BrowserSession.serializer(), r.body?.string().orEmpty()) }
+                    .getOrNull()
+            }
+        }
+
+    /** B17 · DELETE {prefix}/{id}/browser/sessions/{sid} (browser.ts:46-49). */
+    suspend fun deleteBrowserSession(machineId: String, sessionId: String): Boolean =
+        withContext(Dispatchers.IO) {
+            client.newCall(
+                url(machineId, "browser/sessions/${escape(sessionId)}").delete().build()
+            ).await().use { it.isSuccessful }
+        }
+
+    private suspend fun postBrowser(machineId: String, path: String, body: JsonObject): BrowserSession? =
+        client.newCall(
+            url(machineId, path).post(json.encodeToString(JsonObject.serializer(), body).toRequestBody(jsonBody)).build()
+        ).await().use { r ->
+            if (!r.isSuccessful) return@use null
+            runCatching { json.decodeFromString(BrowserSession.serializer(), r.body?.string().orEmpty()) }
+                .getOrNull()
+        }
+
+    private suspend fun patchBrowser(machineId: String, sessionId: String, body: JsonObject): BrowserSession? =
+        client.newCall(
+            url(machineId, "browser/sessions/${escape(sessionId)}")
+                .patch(json.encodeToString(JsonObject.serializer(), body).toRequestBody(jsonBody))
+                .build()
+        ).await().use { r ->
+            if (!r.isSuccessful) return@use null
+            runCatching { json.decodeFromString(BrowserSession.serializer(), r.body?.string().orEmpty()) }
+                .getOrNull()
+        }
+
+    /** B17 · ws(s) URL for a machine socket — scheme mirrors the instance
+     * origin (socket.ts:44-49: https→wss, http→ws) and the path is the
+     * machine base + the WS route (machines.py:884-911: events, desktop/stream,
+     * desktop/audio, execute, execute/{pid}/status, api/terminals/{sid}).
+     * [path] is machine-relative, e.g. "desktop/stream". */
+    suspend fun machineSocketUrl(machineId: String, path: String): String =
+        machineUrl(machineId, path).let { webSocketUrl(it) }
+
+    /** B17 · browser VIEW url — {machineBase}/browser/view/{browserSid}/{token}
+     * (browser.ts:50-51; machines.py:481 route /{server_id}/browser/view/{sid}/
+     * {browser_token}/{kind}). Keeps the http(s) scheme (derived from the
+     * instance origin): the frame-proxy iframe rides it directly and the
+     * WebSocket constructor flips http→ws / https→wss (ChromeBrowser.svelte:
+     * 196-198). The view WS authenticates via the URL token — NO
+     * first-message auth. Append "/stream" or "/vnc" for the kind (the web
+     * derives the VNC fallback by replacing the /stream suffix, ChromeBrowser.
+     * svelte:65). */
+    suspend fun browserViewUrl(machineId: String, session: BrowserSession): String =
+        machineUrl(machineId, "browser/view/${escape(session.id)}/${escape(session.token)}")
+
+    companion object {
+        /** https→wss / http→ws, everything else unchanged (socket.ts:47-48). */
+        internal fun webSocketUrl(url: String): String = when {
+            url.startsWith("https://") -> "wss://" + url.substring("https://".length)
+            url.startsWith("http://") -> "ws://" + url.substring("http://".length)
+            else -> url
+        }
+
+        /** B17 · frame proxy URL — browserFrameUrl (browser.ts:54-59):
+         * `{viewUrl}/frame/{scheme}/{encoded-host[:port]}{path}{search}{hash}`
+         * with the scheme's trailing slash stripped and the authority
+         * percent-encoded. A bare host gets pathname "/" (URL semantics);
+         * null when the target has no scheme or no authority. */
+        internal fun frameUrl(viewUrl: String, targetUrl: String): String? {
+            val sep = targetUrl.indexOf("://")
+            if (sep <= 0) return null
+            val scheme = targetUrl.substring(0, sep)
+            val rest = targetUrl.substring(sep + 3)
+            val authorityEnd = rest.indexOfAny(charArrayOf('/', '?', '#'))
+            val authority = if (authorityEnd < 0) rest else rest.substring(0, authorityEnd)
+            if (authority.isEmpty()) return null
+            var tail = if (authorityEnd < 0) "" else rest.substring(authorityEnd)
+            if (!tail.startsWith("/")) tail = "/" + tail
+            val encodedAuthority = java.net.URLEncoder.encode(authority, "UTF-8").replace("+", "%20")
+            return "${viewUrl.trimEnd('/')}/frame/$scheme/$encodedAuthority$tail"
         }
     }
 }

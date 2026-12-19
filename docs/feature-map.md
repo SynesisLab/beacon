@@ -366,6 +366,8 @@ listed here:
 | uploads row ⋯ | open/save/delete | FilesApi §3 | live |
 | **machine chip** | pick machine | GET /api/v1/machines/ (or /terminals/ pre-0.14, probed) §4 | live |
 | breadcrumb cwd / ⌃ up / ↻ | navigate list | read/list paths (single-slash!) §4 | live |
+| **🖥 desktop icon** (gated) | open machine desktop | per-machine probe `features.desktop === true` → WS `{prefix}/{sid}/desktop/stream` (RFB or JPEG frames) §4 | live (B17) |
+| **🌐 browser icon** (gated) | open machine browser | per-machine probe `features.browser === true` → POST /browser/sessions → WS `{viewUrl}/stream` (chrome frames or VNC fallback) §4 | live (B17) |
 | file row tap | read → viewer | GET /api/v1/machines/{id}/read (or /terminals/ pre-0.14) §4 | live |
 | file row ⋯ | copy path / open | client | live |
 | **Upload FAB** → Camera/Files sheet | upload to cwd | POST upload `?directory=` §4 | live |

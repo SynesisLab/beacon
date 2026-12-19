@@ -16,6 +16,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Monitor
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -73,6 +75,10 @@ data class FilesUi(
     val serverId: String? = null,
     val cwd: String = "/",
     val entries: List<MachineFileEntry> = emptyList(),
+    /** B17 · per-machine feature probe (Tabs.svelte:1880-1891): the desktop/
+     *  browser entries show only when the flag is === true. null = probing. */
+    val desktopSupported: Boolean? = null,
+    val browserSupported: Boolean? = null,
 )
 
 @HiltViewModel
@@ -125,6 +131,16 @@ class FilesViewModel @Inject constructor(
     /** Terminal leg: load [dir] (null = the server's cwd). Single-slash discipline. */
     fun loadDirectory(serverId: String, dir: String?) = viewModelScope.launch {
         _ui.value = _ui.value.copy(busy = true, error = null, serverId = serverId)
+        // B17 · per-machine feature probe (Tabs.svelte:1880-1891) — runs in
+        // parallel with the directory load; the desktop/browser entries show
+        // only when the flag is === true (hide, don't crash).
+        launch {
+            val flags = runCatching { terminals.machineFeatures(serverId) }.getOrNull()
+            _ui.value = _ui.value.copy(
+                desktopSupported = flags?.desktopSupported,
+                browserSupported = flags?.browserSupported,
+            )
+        }
         try {
             val clean = (dir ?: terminals.cwd(serverId) ?: "/").trim().replace('\\', '/')
                 .let { var v = it; while (v.contains("//")) v = v.replace("//", "/"); v.ifBlank { "/" } }
@@ -197,6 +213,8 @@ fun FilesScreen(
     vm: FilesViewModel,
     onOpenInstanceFile: (fileId: String, name: String, mime: String) -> Unit,
     onOpenTerminalFile: (serverId: String, path: String, name: String) -> Unit,
+    onOpenDesktop: (serverId: String) -> Unit,
+    onOpenBrowser: (serverId: String) -> Unit,
     onPickUpload: () -> Unit,
     onSaveDownload: (ByteArray, String) -> Unit,
     header: @Composable () -> Unit,
@@ -246,6 +264,8 @@ fun FilesScreen(
                         ui.serverId?.let { vm.downloadTerminal(it, path, entry.name) }
                     },
                     onCopyPath = { entry -> clipboard.setText(AnnotatedString((ui.cwd.trimEnd('/') + "/" + entry.name))) },
+                    onOpenDesktop = onOpenDesktop,
+                    onOpenBrowser = onOpenBrowser,
                 )
             }
         }
@@ -314,8 +334,12 @@ private fun TerminalBody(
     onOpen: (MachineFileEntry) -> Unit,
     onSave: (MachineFileEntry) -> Unit,
     onCopyPath: (MachineFileEntry) -> Unit,
+    onOpenDesktop: (String) -> Unit,
+    onOpenBrowser: (String) -> Unit,
 ) {
-    // Mono breadcrumb (mockup 08): host / cwd, ⌃ up, ↻ refresh.
+    // Mono breadcrumb (mockup 08): host / cwd, ⌃ up, ↻ refresh, then the B17
+    // machine streaming entries (desktop/browser — shown only when the
+    // per-machine feature probe reports === true).
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -335,6 +359,20 @@ private fun TerminalBody(
         }
         IconButton(onClick = onRefresh, modifier = Modifier.size(28.dp)) {
             Icon(Icons.Filled.Refresh, "Refresh", modifier = Modifier.size(16.dp))
+        }
+        if (ui.desktopSupported == true) {
+            ui.serverId?.let { id ->
+                IconButton(onClick = { onOpenDesktop(id) }, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Filled.Monitor, "Desktop", modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+        if (ui.browserSupported == true) {
+            ui.serverId?.let { id ->
+                IconButton(onClick = { onOpenBrowser(id) }, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Filled.Language, "Browser", modifier = Modifier.size(16.dp))
+                }
+            }
         }
     }
     if (ui.entries.isEmpty()) {

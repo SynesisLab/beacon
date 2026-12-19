@@ -824,3 +824,55 @@ while still signed in + gated; manual disconnect never retried.
 present ONLY — serving http-open/ws-open/stdio-open stream frames FROM the
 phone is machine work (B17+); unsolicited request frames are log-only (the
 caller times out — documented, not a crash).
+
+## Machine desktop & browser streaming (2026-12-18, gap-analysis Phase 6 B17)
+
+The machine server is the EXTERNAL open-terminal bridge (GitHub
+`open-webui/open-terminal`; binary at ~/.local/bin/open-terminal, source NOT in
+the open-webui clone). The definitive spec is therefore the web client in the
+open-webui clone + the GitHub source (tarball extracted at
+/tmp/opencode/open-terminal-main). Every Beacon delta below cites these lines.
+
+| Item | Evidence | file:line |
+| --- | --- | --- |
+| Feature probe | per machine `GET {prefix}/{sid}/api/config` → `features.terminal !== false` = terminal, `features.desktop === true` = desktop, `features.browser === true` = browser, `features.git === true` = git; probe FAILURE hides ALL entries; MISSING `features` keeps terminal default-shown | Tabs.svelte:1875-1891; index.ts:112-133 |
+| Machine target | `baseUrl = {WEBUI_API_BASE_URL}/machines/{encodeURIComponent(selector)}`; headers `Authorization: Bearer {jwt}` + optional `x-terminal-user-id`/`x-session-id`/`x-terminal-model-id` | socket.ts:38-64; machines.py:816-848 |
+| WS endpoints | `/{sid}/events`, `/{sid}/desktop/stream`, `/{sid}/desktop/audio`, `/{sid}/execute`, `/{sid}/execute/{pid}/status`, `/{sid}/api/terminals/{sid}` | machines.py:884-911 |
+| WS auth (terminal/desktop) | FIRST message `{...resume, type:'auth', instance_user_id?, model_id?, token:<jwt trimmed>, chat_id:''}` on open; server 10 s timeout → 4001. Close codes: 4001 auth dead, 4003 tools disabled, 4004 machine not found, 1013 tether offline | socket.ts:38-64; machines.py:816-848 |
+| Catch-all HTTP proxy | `/{server_id}/{path:path}` proxies everything else to the machine server | machines.py:589 |
+| Desktop frames header | BIG-endian: JPEG rect = `!6H`(width,height,left,top,w,h)+JPEG; JPEG "full picture" = full-size rect (`0,0,width,height`); H.264 = `!7H`(width,height,0,0,0,0,configLength)+config+frame. `<13` bytes → Invalid; dims >8192 or rect overflow → Invalid; w==0&&h==0 → H.264 (needs ≥14 bytes) | frames.py:172,186,190; video.py:51 |
+| Frames h264 ack | server starts `h264 = False`; each `frameAck` carries the viewer's capability. Beacon has no WebCodecs → always acks `{type:'frameAck', window:3, h264:false}` → server sends JPEG only (H264Full parsed but consumer skips — mirrors FrameCanvas `if (!h264) return`) | native.py:485,523-524 |
+| Frames input | `{type:'mouse', x, y, buttons (bitmask 1=left,2=right,4=middle), deltaX, deltaY, scrollX, scrollY}`; `{type:'key', code:<DOM code>, down}`; `{type:'paste', text, shift}`; `{type:'release'}`; `{type:'frameAck', window:1..3, h264}` | native.py:31-34 |
+| Browser sessions | `POST {prefix}/{sid}/browser/sessions {url}`; if `chrome_available && mode != 'chrome'` PATCH `mode:'chrome'`, on failure PATCH back `mode:'proxy'`; if the reset ALSO fails → Beacon returns null. Machine server `payload()` HARD-CODES `mode:'chrome', chrome_available:true` — the proxy-mode PATCH path never fires on current servers | browser/router.py:102 |
+| Browser view WS | `/{sid}/browser/view/{sid}/{browser_token}/{kind}`, kind ∈ ws/stream/vnc; URL-token auth BEFORE accept (NO first-message auth); 403 → close 4001. `browserViewUrl` keeps http(s) scheme; WebSocket constructor flips http→ws | machines.py:481-500 |
+| Chrome WS protocol | on open client sends `frames`, `quality {quality}`, `visibility {visible}`, `viewport {width,height,mobile}`; server sends `{type:'state', url, title, error, canGoBack, canGoForward, transport}` on accept + every change; then binary JPEG rect packets (ack-gated — client must `frameAck {window:3}` after each) when binary_frames, else JSON `{type:'frame', data:base64}` (no ack). Commands: frames/frameAck/navigate/back/forward/reload/visibility/viewport/quality/mouse/key/paste. Close 4000 → "Browser opened in another viewer."; other 4xxx → "Browser session expired. Reopen this tab." — NO retry. Other close: retry ≤3, delay min(1000·2^(n-1), 10000). Connection timeout 15 s | chrome.py stream(); ChromeBrowser.svelte:106-112,203-215,229-243 |
+| Chrome transport | `transport` = "vnc" if host.display else "frames" | chrome.py:653 |
+| Chrome viewport/quality | viewport clamps 240..2560 × 200..2160; quality low=40/balanced=65/crisp=90 | chrome.py:842-843,873 |
+| Chrome VNC fallback | when `state.transport === 'vnc'` → SECOND WS `{viewUrl}/vnc` → RFB; qualityLevel {low:4,balanced:6,crisp:9}; ≤3 retries at 2000 ms; 15 s timeout. The /stream socket stays open (keeps carrying state updates) — browser needs TWO MachineSocket instances | ChromeBrowser.svelte:57-105 |
+| Desktop RFB auth | runs WITHOUT credentials (default password empty, genDES all-zero key); novnc viewer settings scaleViewport=true, resizeSession=false, qualityLevel=6 | Desktop.svelte:110 |
+| Desktop audio | `/desktop/audio` WS → binary webm/opus chunks → MediaSource SourceBuffer; button shown only when `audio === true`. Beacon: DEFERRED for first cut | DesktopAudio.svelte |
+| Proxy mode = LEGACY | open-terminal CHANGELOG 0.19.3 "Proxy mode has been removed." The `/frame/` proxy-page route is NOT found in either server — the iframe `browserFrameUrl` path is dead code. Beacon browser first cut = chrome WS stream only; proxy-mode WebView deferred | CHANGELOG.md:23 |
+| Browser session lifecycle | create on bind (reuse across retries — the Chrome tab outlives a dropped stream); DELETE on `onCleared` (tab-close semantics) so the server doesn't accumulate Chrome tabs; fire-and-forget on a fresh `CoroutineScope(Dispatchers.IO)` | Tabs.svelte:556-561 |
+| Address parsing | scheme detection (`^[a-z][a-z\d+.-]*:` minus host:port), local-host default (http), relative resolution against current URL, http/https + no-credentials validation | Browser.svelte:120-131 |
+| URL bar / status | history back/forward + reload + address field; error line then status line; address bar syncs with page URL unless the user is editing it | Browser.svelte:292-337,409-415,431 |
+| Mouse events | mousedown → `mousePressed`, mouseup → `mouseReleased`, mousemove → `mouseMoved`; modifiers bitmask 1 alt / 2 ctrl / 4 meta / 8 shift | ChromeBrowser.svelte:323-326,138-139 |
+
+Beacon deltas: `core/api/MachinesApi.kt` — machineFeatures/desktopInfo/
+browser-session CRUD + machineSocketUrl/browserViewUrl/frameUrl (pure
+companions; `escape()` uses java.net.URLEncoder, NOT android.net.Uri).
+`core/network/machine/MachineSocket.kt` — one-attempt WS client exposing the
+definitive close code; FirstMessage vs UrlToken auth; scheme flip ONLY at
+request construction. `core/network/machine/DesktopFrame.kt` — BE-header frames
+parser (JpegRect/H264Full/Invalid). `core/rfb/` — RfbClient (transport-agnostic
+handshake + message loop, novnc-exact goback/rewind), RfbDes (DES-ECB/NoPadding
+with per-byte bit-reversed key bytes — novnc genDES legacy-des lineage),
+RfbStream/RfbDisplay/RfbZlib/RfbEncodings/RfbDecoders. `feature/terminal/` —
+DesktopViewModel/DesktopScreen (VNC + frames dispatch, reconnect 250→5000
+doubling / 4xxx fatal, touch→mouse, keyboard via onPreviewKeyEvent),
+BrowserViewModel/BrowserScreen (chrome WS stream + VNC fallback, two sockets via
+`javax.inject.Provider<MachineSocket>`, session DELETE-on-clear, address
+parsing, viewport = container dp), DesktopCanvas (Bitmap-backed RfbDisplay +
+frames drawJpeg), DesktopKeys (Android-keycode → DOM-code/keysym map +
+soft-keyboard fallback). B17 scope: desktop + browser streaming live; desktop
+audio deferred; proxy-mode WebView deferred; terminal-shell WS client still
+absent (B18+).

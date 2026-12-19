@@ -200,7 +200,7 @@ private fun BeaconNavHost(
                 hiddenRows = snapshot.hiddenNavRowsSet,
                 activeRow = when (currentEntry?.destination?.route) {
                     ROUTE_NOTES_TAB -> "notes"
-                    ROUTE_FILES_TAB, "terminal" -> "files"
+                    ROUTE_FILES_TAB, "terminal", "machine/desktop/{id}", "machine/browser/{id}" -> "files"
                     ROUTE_SETTINGS, "settings/headers" -> "settings"
                     ROUTE_CHAT_NEW, ROUTE_CHAT -> "chats"
                     "surface/workspace" -> "workspace"
@@ -501,6 +501,8 @@ private fun BeaconNavHost(
                                     "?server=${android.net.Uri.encode(serverId)}&path=${android.net.Uri.encode(path)}",
                             )
                         },
+                        onOpenDesktop = { serverId -> nav.navigate("machine/desktop/${android.net.Uri.encode(serverId)}") },
+                        onOpenBrowser = { serverId -> nav.navigate("machine/browser/${android.net.Uri.encode(serverId)}") },
                         onPickUpload = { pickUpload.launch(arrayOf("*/*")) },
                         onSaveDownload = { bytes, name ->
                             save.launch(name)
@@ -677,6 +679,30 @@ private fun BeaconNavHost(
                             vm.pendingDownload = bytes to name
                             save.launch(name)
                         },
+                    )
+                }
+                // B17 · machine streaming surfaces (desktop/browser) — reached
+                // from the Files surface's machine breadcrumb.
+                composable(
+                    route = "machine/desktop/{id}",
+                    arguments = listOf(navArgument("id") { type = NavType.StringType }),
+                ) { entry ->
+                    val vm: dev.beacon.feature.terminal.DesktopViewModel = hiltViewModel()
+                    dev.beacon.feature.terminal.DesktopScreen(
+                        vm = vm,
+                        machineId = android.net.Uri.decode(entry.arguments?.getString("id").orEmpty()),
+                        onBack = { nav.popBackStack() },
+                    )
+                }
+                composable(
+                    route = "machine/browser/{id}",
+                    arguments = listOf(navArgument("id") { type = NavType.StringType }),
+                ) { entry ->
+                    val vm: dev.beacon.feature.terminal.BrowserViewModel = hiltViewModel()
+                    dev.beacon.feature.terminal.BrowserScreen(
+                        vm = vm,
+                        machineId = android.net.Uri.decode(entry.arguments?.getString("id").orEmpty()),
+                        onBack = { nav.popBackStack() },
                     )
                 }
             }

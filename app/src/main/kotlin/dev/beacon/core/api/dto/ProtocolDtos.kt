@@ -39,6 +39,18 @@ data class AppConfig(
     val hasFeatures: Boolean get() = features != null
 }
 
+/**
+ * B18 · GET /api/usage (main.py:2835-2856) — the active-user count + the model
+ * ids currently in use. Gated by `enable_public_active_users_count`: the server
+ * 403s when the flag is off AND the user is not an admin, so the caller gates
+ * the row on the same condition (UserMenu.svelte:104,159).
+ */
+@Serializable
+data class ServerUsage(
+    val model_ids: List<String> = emptyList(),
+    val user_count: Int = 0,
+)
+
 @Serializable
 data class PromptSuggestion(
     // The server sends title/content as a plain string OR an array of
@@ -61,6 +73,10 @@ data class PromptSuggestion(
 @Serializable
 data class UiConfig(
     val iframe_csp: String? = null,
+    /** B18 · `ui.response_watermark` (main.py:2642) — appended to every
+     *  response's text (ResponseMessage.svelte:261-262). Null/blank = no
+     *  watermark. */
+    val response_watermark: String? = null,
 )
 
 /**

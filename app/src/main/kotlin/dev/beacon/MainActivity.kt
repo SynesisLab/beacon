@@ -1353,6 +1353,7 @@ private fun BeaconChatSurface(
                     onShare = { _, text -> vm.share(text) },
                     onEditResend = { id, content -> vm.editAndResend(id, content) },
                     onShareChat = vm::shareChatLink,
+                    onShareCommunity = vm::shareCommunity,
                     onCopyMarkdown = vm::copyChatAsMarkdown,
                     onCopyJson = vm::copyChatAsJson,
                     onFlickRefetch = vm::flickRefetch,

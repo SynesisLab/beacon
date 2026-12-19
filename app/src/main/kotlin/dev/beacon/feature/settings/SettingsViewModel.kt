@@ -39,15 +39,20 @@ class SettingsViewModel @Inject constructor(
          *  config.py:1727) — gates the Change-password row. Pre-0.14 servers
          *  omit the key (schema velocity → null → row hidden). */
         val passwordChangeGate: Boolean = false,
+        /** B18 · GET /api/usage (main.py:2835-2856) — the active-user count +
+         *  running model ids. Null = gated off (403) or fetch failed → row hidden. */
+        val serverUsage: dev.beacon.core.api.dto.ServerUsage? = null,
     )
 
     // The password-change gate is a CONFIG flag (not a session setting): read
     // it from /api/config into a separate flow and fold it into the state.
     private val _passwordChangeGate = MutableStateFlow(false)
+    /** B18 · the server usage row (active-user count + running models). */
+    private val _serverUsage = MutableStateFlow<dev.beacon.core.api.dto.ServerUsage?>(null)
 
     // Headers live in SecureStore (Keystore), not the settings DataStore — the
     // two flows combine for display only (names/count never enter settings.json).
-    val state: StateFlow<UiState> = combine(session.settings, session.customHeaders, _passwordChangeGate) { settings, headers, gate ->
+    val state: StateFlow<UiState> = combine(session.settings, session.customHeaders, _passwordChangeGate, _serverUsage) { settings, headers, gate, usage ->
         UiState(
             serverUrl = settings.serverUrl,
             serverVersion = settings.serverVersion,
@@ -60,6 +65,7 @@ class SettingsViewModel @Inject constructor(
             userRole = settings.userRole,
             appLock = settings.appLock,
             passwordChangeGate = gate,
+            serverUsage = usage,
         )
     }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState())
@@ -69,6 +75,11 @@ class SettingsViewModel @Inject constructor(
             runCatching { api.config() }.getOrNull()?.let { config ->
                 _passwordChangeGate.value = config.features?.enable_password_change_form == true
             }
+            // B18 · the usage endpoint 403s when enable_public_active_users_count
+            // is off AND the user is not an admin (main.py:2841-2846); usage()
+            // returns null on any failure, so the row hides itself (hide, don't
+            // crash). Fetch unconditionally — the server owns the gate.
+            _serverUsage.value = runCatching { api.usage() }.getOrNull()
         }
     }
 

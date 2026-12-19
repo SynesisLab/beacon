@@ -4,6 +4,7 @@ import dev.beacon.core.api.dto.AppConfig
 import dev.beacon.core.api.dto.MfaChallengeData
 import dev.beacon.core.api.dto.ModelsPage
 import dev.beacon.core.api.dto.SignInData
+import dev.beacon.core.api.dto.ServerUsage
 import dev.beacon.core.api.dto.VersionInfo
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -29,6 +30,24 @@ class ProtocolDecodeTest {
         )
         assertEquals("0.7.2", info.version)
         assertEquals("abc123", info.deployment_id)
+    }
+
+    // GET /api/usage — main.py:2835-2856 (B18 active-user count + running models)
+    @Test
+    fun usage_decodes() {
+        val usage = json.decodeFromString<ServerUsage>(
+            """{"model_ids": ["gpt-4", "llama3"], "user_count": 42, "extra_unknown": true}""",
+        )
+        assertEquals(listOf("gpt-4", "llama3"), usage.model_ids)
+        assertEquals(42, usage.user_count)
+    }
+
+    // GET /api/usage — empty payload (no models in use) decodes to defaults
+    @Test
+    fun usage_decodesEmpty() {
+        val usage = json.decodeFromString<ServerUsage>("""{}""")
+        assertEquals(emptyList<String>(), usage.model_ids)
+        assertEquals(0, usage.user_count)
     }
 
     // GET /api/config — main.py:2289-2472 (subset fields; unknown keys tolerated)

@@ -118,6 +118,9 @@ data class ChatActions(
     val onEditResend: (messageId: String, newContent: String) -> Unit = { _, _ -> },
     /** Chat-level ⋮→ sheet actions. */
     val onShareChat: () -> Unit = {},
+    /** B18 · share to the Open WebUI Community (gated by enable_community_sharing;
+     *  ShareChatModal.svelte:42-52 opens openwebui.com/chats/upload). */
+    val onShareCommunity: () -> Unit = {},
     val onCopyMarkdown: () -> Unit = {},
     val onCopyJson: () -> Unit = {},
     /** M4-d3: the model's ask_user interaction (answered via the socket ack). */
@@ -367,6 +370,12 @@ fun ChatScreen(
                                 text = { Text("Share link") },
                                 onClick = { optionsOpen = false; actions.onShareChat() },
                             )
+                            if (state.featuresGate?.enable_community_sharing == true) {
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text("Share to community") },
+                                    onClick = { optionsOpen = false; actions.onShareCommunity() },
+                                )
+                            }
                             androidx.compose.material3.DropdownMenuItem(
                                 text = { Text("Copy as Markdown") },
                                 onClick = { optionsOpen = false; actions.onCopyMarkdown() },
@@ -690,6 +699,7 @@ fun ChatScreen(
                         httpClient = state.httpClient,
                         instanceUrl = state.instanceUrl,
                         iframeCsp = state.iframeCsp,
+                        watermark = state.watermark,
                         onRegenerate = { actions.onRegenerate(messages[index].id) },
                         onReadAloud = actions.onReadAloud,
                         onRate = actions.onRate,
@@ -1253,6 +1263,8 @@ private fun MessageBubble(
     httpClient: okhttp3.OkHttpClient?,
     instanceUrl: String?,
     iframeCsp: String? = null,
+    /** B18 · the admin's response watermark (ui.response_watermark). */
+    watermark: String? = null,
     onRegenerate: () -> Unit = {},
     onReadAloud: (messageId: String, text: String) -> Unit = { _, _ -> },
     onRate: (messageId: String, rating: Int) -> Unit = { _, _ -> },
@@ -1290,6 +1302,7 @@ private fun MessageBubble(
                 httpClient = httpClient,
                 instanceUrl = instanceUrl,
                 iframeCsp = iframeCsp,
+                watermark = watermark,
                 onRegenerate = onRegenerate,
                 onReadAloud = onReadAloud,
                 onRate = onRate,
@@ -1313,6 +1326,7 @@ private fun MessageBubble(
                 httpClient = httpClient,
                 instanceUrl = instanceUrl,
                 iframeCsp = iframeCsp,
+                watermark = watermark,
                 onRegenerate = onRegenerate,
                 onReadAloud = onReadAloud,
                 onRate = onRate,
@@ -1337,6 +1351,8 @@ private fun MessageBody(
     httpClient: okhttp3.OkHttpClient?,
     instanceUrl: String?,
     iframeCsp: String?,
+    /** B18 · the admin's response watermark (ui.response_watermark). */
+    watermark: String?,
     onRegenerate: () -> Unit,
     onReadAloud: (messageId: String, text: String) -> Unit,
     onRate: (messageId: String, rating: Int) -> Unit,
@@ -1410,6 +1426,18 @@ private fun MessageBody(
                         onDockCard = onDockCard,
                     )
                 }
+            }
+
+            // B18 · response watermark (ui.response_watermark, appended to every
+            // response's text — ResponseMessage.svelte:261-262). A quiet footer
+            // line; hidden when the admin sets none.
+            if (watermark != null) {
+                Text(
+                    watermark,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp, bottom = 2.dp),
+                )
             }
 
             // Assistant content footer (reference-app parity, 2026-11: ONE quiet

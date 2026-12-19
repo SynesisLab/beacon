@@ -112,6 +112,19 @@ fun SettingsScreen(
                     }
                 },
             )
+            // B18 · server usage (GET /api/usage, main.py:2835-2856): the
+            // active-user count + the models in use. Hidden when the gate is off
+            // (the server 403s → usage() null → row hidden; hide, don't crash).
+            state.serverUsage?.let { usage ->
+                SettingRow(
+                    icon = "👥",
+                    title = {
+                        Text("${usage.user_count} ${if (usage.user_count == 1) "user" else "users"} online")
+                    },
+                    subtitle = usage.model_ids.takeIf { it.isNotEmpty() }
+                        ?.let { "Running: ${it.joinToString(", ")}" },
+                )
+            }
             // B12 password change: gated by ui.enable_password_change_form
             // (main.py:2516; server default TRUE config.py:1727) — hidden when
             // the server doesn't expose it (e.g. trusted-header mode).

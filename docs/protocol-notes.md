@@ -876,3 +876,43 @@ frames drawJpeg), DesktopKeys (Android-keycode → DOM-code/keysym map +
 soft-keyboard fallback). B17 scope: desktop + browser streaming live; desktop
 audio deferred; proxy-mode WebView deferred; terminal-shell WS client still
 absent (B18+).
+
+## Misc gates: watermark, community sharing, active-user count (2026-12-18, gap-analysis Phase 6 B18)
+
+B18 is a grab-bag of seven `/api/config`-gated sub-features. Three are
+mobile-relevant and land here; four are web-only or no-ops for a phone client
+and are deferred (documented below). All gates were already decode-and-held in
+`ProtocolDtos.Features` (main.py:2495-2582); B18 consumes them.
+
+| Item | Evidence | file:line |
+| --- | --- | --- |
+| Watermark | `ui.response_watermark` — appended to EVERY response's text (`text = ${text}\n\n${watermark}`) | main.py:2642; ResponseMessage.svelte:261-262 |
+| Community sharing | gate `ui.enable_community_sharing`; the web opens `openwebui.com/chats/upload` in a new tab + postMessages the chat | ShareChatModal.svelte:42-52 |
+| Active-user count | `GET /api/usage` → `{model_ids, user_count}`; 403 when `enable_public_active_users_count` is off AND not admin; the web shows it in the UserMenu when `enable_public_active_users_count \|\| role === 'admin'` | main.py:2835-2856; UserMenu.svelte:104,159 |
+
+Beacon deltas:
+- **Watermark** — `UiConfig.response_watermark` decoded; `ChatViewModel.watermarkFlow`
+  rides the /api/config fetch into `UiState.watermark`; `MessageBody` renders it
+  as a quiet footer line under every assistant response (hidden when unset).
+- **Community sharing** — `ChatActions.onShareCommunity` + a gated "Share to
+  community" menu item (shown only when `enable_community_sharing == true`);
+  `ChatViewModel.shareCommunity()` opens `openwebui.com/chats/upload` via an
+  ACTION_VIEW intent (the web's postMessage chat hand-off is web-only — mobile
+  rides the community site's own upload form).
+- **Active-user count** — `OwuiApi.usage()` (null on any failure incl. the 403);
+  `SettingsViewModel` fetches it in init and folds it into `UiState.serverUsage`;
+  SettingsScreen shows a "N users online / Running: …" row, hidden when null
+  (hide, don't crash).
+
+Deferred (web-only / no-op for mobile):
+- **User status / presence** (`users.enable_status`) — the web paints a green
+  presence dot on the sidebar avatar (Sidebar.svelte:1693, hardcoded online).
+  Beacon has no avatar surface → no-op.
+- **User webhooks** (`ui.enable_user_webhooks`) — gates the "notifications"
+  BUILTIN TOOL (BuiltinTools.svelte:59), not a surface. Beacon's notifications
+  inbox (B9) is gated by `enable_notifications` instead → distinct concern.
+- **Easter eggs** (`enable_easter_eggs`) — filters the `dg-DG` language from the
+  picker (General.svelte:45) + a five-click night animation on About
+  (About.svelte:23). Beacon has no language picker / About page → no-op.
+- **Offline mode** (`offline_mode`) — an admin-settings display flag; Beacon is
+  already offline-first (Room) → no-op.

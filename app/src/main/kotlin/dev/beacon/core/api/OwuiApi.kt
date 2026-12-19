@@ -6,6 +6,7 @@ import dev.beacon.core.api.dto.MfaChallengeData
 import dev.beacon.core.api.dto.MfaSetupData
 import dev.beacon.core.api.dto.OwuiModel
 import dev.beacon.core.api.dto.SignInData
+import dev.beacon.core.api.dto.ServerUsage
 import dev.beacon.core.api.dto.VersionInfo
 import dev.beacon.core.data.SessionStore
 import dev.beacon.core.network.await
@@ -59,6 +60,15 @@ class OwuiApi @Inject constructor(
     suspend fun config(): AppConfig = withContext(Dispatchers.IO) {
         val request = Request.Builder().url(joinUrl(instance(), "/api/config")).get().build()
         client.newCall(request).await().decodeJson<AppConfig>(json)
+    }
+
+    /** B18 · GET /api/usage → {model_ids, user_count} (main.py:2835-2856). The
+     *  server 403s when enable_public_active_users_count is off AND the user is
+     *  not an admin — null on any failure so the caller hides the row. */
+    suspend fun usage(): ServerUsage? = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url(joinUrl(instance(), "/api/usage")).get().build()
+        runCatching { client.newCall(request).await().decodeJson(ServerUsage.serializer(), json) }
+            .getOrNull()
     }
 
     /** SignInForm email/password → SigninResult union (token | MFA challenge | pending). */

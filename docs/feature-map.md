@@ -289,6 +289,7 @@ listed here:
 | ask_user dialog **Submit** | answer tool prompt | POST /{id}/messages/{id}/resolve (ask) §3 | live |
 | tool approval **Allow / Always / Deny** | resolve approval | POST …/resolve (tool_approval) §3 | live |
 | Resume pill (stalled stream) | foreground lease resume | StreamingLeaseService §3 | live |
+| **Response watermark** (gated) | quiet footer line under every assistant response | ui.response_watermark (main.py:2642; ResponseMessage.svelte:261) | live (B18) |
 
 ### 10.4 Add-to-chat sheet (⊕)
 
@@ -389,6 +390,7 @@ listed here:
 | --- | --- | --- | --- |
 | Account → instance URL row | re-probe instance | GET /api/version + /api/config §2 | live |
 | Account → session row | show user info | GET /api/v1/auths/ §2 | live |
+| Account → **server usage row** (gated) | show active-user count + running models | GET /api/usage (main.py:2835-2856); hidden on the 403 gate | live (B18) |
 | Appearance → color mode trio | ThemeMode System/Light/Dark | ThemeMode §6 | live |
 | font size row / haptics toggle | local prefs | DataStore §6 | live |
 | Voice → TTS picker | select voice | GET /api/v1/audio/models §3 | live |
@@ -517,6 +519,7 @@ keeps it, the phone doesn't pretend. All endpoint shapes still obey
 | Folders CRUD + folder chats | /api/v1/folders/*, /chats/folder/{id} | Chats home Folders section (+ header ＋) | live |
 | Move to folder | folderId via full-tree save | row-actions "Move" | live |
 | Share link (+allow replies) | GET /{id}/share → chooser | row-actions | live (allow-replies M5) |
+| **Share to community** (gated) | open openwebui.com/chats/upload | enable_community_sharing gate; ShareChatModal.svelte:42-52 | live (B18) |
 | Export Markdown/JSON | client-built | row-actions | live |
 | Export PDF/XLSX | web renderer | — | web-only |
 | Import chat JSON | POST /api/v1/chats/ import | — | web-only |

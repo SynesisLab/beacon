@@ -59,6 +59,9 @@ class ChatViewModel @Inject constructor(
         val instanceUrl: String? = null,
         /** The admin's artifact-embed CSP (`ui.iframe_csp`), if the server sends one. */
         val iframeCsp: String? = null,
+        /** B18 · the admin's response watermark (`ui.response_watermark`), appended
+         *  to every response's text (ResponseMessage.svelte:261-262). Null = none. */
+        val watermark: String? = null,
         /** §9.1: a background sync found changes — show the Updated pill. */
         val updatedPill: Boolean = false,
         val attachments: List<Attachment> = emptyList(),
@@ -110,6 +113,8 @@ class ChatViewModel @Inject constructor(
     private val configFeaturesFlow = MutableStateFlow<dev.beacon.core.api.dto.Features?>(null)
     /** ui.iframe_csp (admin CSP for artifact/embed cards) rides the /api/config fetch. */
     private val iframeCspFlow = MutableStateFlow<String?>(null)
+    /** B18 · ui.response_watermark (admin footer appended to every response). */
+    private val watermarkFlow = MutableStateFlow<String?>(null)
     private var serverDefault: String? = null
     /** Boot cache seed (hot snapshot): the returning session paints instantly. */
     private val cachedSettings = MutableStateFlow<dev.beacon.core.data.ServerSettings?>(
@@ -140,6 +145,7 @@ class ChatViewModel @Inject constructor(
             cachedSettings,
             promptSuggestionsFlow,
             reasoningEffortFlow,
+            watermarkFlow,
         ) { values ->
             @Suppress("UNCHECKED_CAST")
             UiState(
@@ -165,6 +171,7 @@ class ChatViewModel @Inject constructor(
                 cachedSettings = values[14] as dev.beacon.core.data.ServerSettings?,
                 promptSuggestions = values[15] as List<dev.beacon.core.api.dto.PromptSuggestion>,
                 reasoningEffort = values[16] as String?,
+                watermark = values[17] as String?,
                 // §8.5: the mic STAYS visible; the tap requests the permission
                 // (a hidden mic would never produce the prompt).
                 micAvailable = true,
@@ -280,6 +287,8 @@ class ChatViewModel @Inject constructor(
                     ?.takeIf { id -> id.isNotEmpty() }
                 // §7.2: honor the admin's artifact-embed CSP when present.
                 iframeCspFlow.value = it.ui?.iframe_csp?.takeIf { csp -> csp.isNotBlank() }
+                // B18: honor the admin's response watermark when present.
+                watermarkFlow.value = it.ui?.response_watermark?.takeIf { w -> w.isNotBlank() }
             }
             global.await()?.let { globalDefaultFeatureIds = it.orEmpty() }
             settings.await()?.let { userSettingsSnapshot = it }
@@ -871,6 +880,19 @@ class ChatViewModel @Inject constructor(
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
             )
         }
+    }
+
+    /** B18 · share to the Open WebUI Community (gated by enable_community_sharing;
+     *  ShareChatModal.svelte:42-52). The web opens openwebui.com/chats/upload in a
+     *  new tab and postMessages the chat; mobile opens the upload page (the chat
+     *  data rides the community site's own upload form). */
+    fun shareCommunity() {
+        appContext.startActivity(
+            android.content.Intent(
+                android.content.Intent.ACTION_VIEW,
+                android.net.Uri.parse("https://openwebui.com/chats/upload"),
+            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
     }
 
     /** Export the active branch as Markdown onto the clipboard. */

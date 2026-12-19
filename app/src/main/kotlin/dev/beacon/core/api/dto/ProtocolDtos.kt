@@ -32,6 +32,12 @@ data class AppConfig(
     val ui: UiConfig? = null,
     /** oauth — main.py:2485-2492 (Phase 3 C): provider buttons + auto-redirect. */
     val oauth: OAuthConfig? = null,
+    /** B19 · google_drive — main.py:2627-2630: the GIS credentials the Drive
+     *  picker needs (client_id + api_key). Null/blank = connector unconfigured. */
+    val google_drive: GoogleDriveConfig? = null,
+    /** B19 · onedrive — main.py:2631-2636: the MSAL credentials for the
+     *  OneDrive picker (personal + business client ids, SharePoint URL/tenant). */
+    val onedrive: OneDriveConfig? = null,
     /** ui.prompt_suggestions → /api/config default_prompt_suggestions (main.py:2505;
      *  web renders ≤3 as chips on the empty-chat placeholder, ChatPlaceholder.svelte). */
     val default_prompt_suggestions: List<PromptSuggestion>? = null,
@@ -77,6 +83,33 @@ data class UiConfig(
      *  response's text (ResponseMessage.svelte:261-262). Null/blank = no
      *  watermark. */
     val response_watermark: String? = null,
+)
+
+/**
+ * B19 · GET /api/config `google_drive` block — main.py:2627-2630. The Google
+ * Identity Services credentials the Drive picker needs: `client_id` (the OAuth
+ * client) + `api_key` (the GSI key). Both blank when the admin hasn't
+ * configured the connector (the gate `enable_google_drive_integration` hides
+ * the button anyway — InputMenu.svelte:596).
+ */
+@Serializable
+data class GoogleDriveConfig(
+    val client_id: String? = null,
+    val api_key: String? = null,
+)
+
+/**
+ * B19 · GET /api/config `onedrive` block — main.py:2631-2636. The MSAL
+ * credentials for the OneDrive picker: separate client ids for personal
+ * (`consumers` authority) and business (`sharepoint_tenant_id` authority)
+ * accounts, plus the SharePoint URL/tenant for the organizations picker.
+ */
+@Serializable
+data class OneDriveConfig(
+    val client_id_personal: String? = null,
+    val client_id_business: String? = null,
+    val sharepoint_url: String? = null,
+    val sharepoint_tenant_id: String? = null,
 )
 
 /**

@@ -62,6 +62,12 @@ class ChatViewModel @Inject constructor(
         /** B18 · the admin's response watermark (`ui.response_watermark`), appended
          *  to every response's text (ResponseMessage.svelte:261-262). Null = none. */
         val watermark: String? = null,
+        /** B19 · Google Drive picker credentials (`google_drive` config block,
+         *  main.py:2627-2630). Null = connector unconfigured. */
+        val googleDrive: dev.beacon.core.api.dto.GoogleDriveConfig? = null,
+        /** B19 · OneDrive picker credentials (`onedrive` config block,
+         *  main.py:2631-2636). Null = connector unconfigured. */
+        val oneDrive: dev.beacon.core.api.dto.OneDriveConfig? = null,
         /** §9.1: a background sync found changes — show the Updated pill. */
         val updatedPill: Boolean = false,
         val attachments: List<Attachment> = emptyList(),
@@ -115,6 +121,10 @@ class ChatViewModel @Inject constructor(
     private val iframeCspFlow = MutableStateFlow<String?>(null)
     /** B18 · ui.response_watermark (admin footer appended to every response). */
     private val watermarkFlow = MutableStateFlow<String?>(null)
+    /** B19 · drive connector credentials ride the /api/config fetch (the picker
+     *  sheets read them off UiState — googleDrive / oneDrive). */
+    private val googleDriveFlow = MutableStateFlow<dev.beacon.core.api.dto.GoogleDriveConfig?>(null)
+    private val oneDriveFlow = MutableStateFlow<dev.beacon.core.api.dto.OneDriveConfig?>(null)
     private var serverDefault: String? = null
     /** Boot cache seed (hot snapshot): the returning session paints instantly. */
     private val cachedSettings = MutableStateFlow<dev.beacon.core.data.ServerSettings?>(
@@ -146,6 +156,8 @@ class ChatViewModel @Inject constructor(
             promptSuggestionsFlow,
             reasoningEffortFlow,
             watermarkFlow,
+            googleDriveFlow,
+            oneDriveFlow,
         ) { values ->
             @Suppress("UNCHECKED_CAST")
             UiState(
@@ -172,6 +184,8 @@ class ChatViewModel @Inject constructor(
                 promptSuggestions = values[15] as List<dev.beacon.core.api.dto.PromptSuggestion>,
                 reasoningEffort = values[16] as String?,
                 watermark = values[17] as String?,
+                googleDrive = values[18] as dev.beacon.core.api.dto.GoogleDriveConfig?,
+                oneDrive = values[19] as dev.beacon.core.api.dto.OneDriveConfig?,
                 // §8.5: the mic STAYS visible; the tap requests the permission
                 // (a hidden mic would never produce the prompt).
                 micAvailable = true,
@@ -289,6 +303,9 @@ class ChatViewModel @Inject constructor(
                 iframeCspFlow.value = it.ui?.iframe_csp?.takeIf { csp -> csp.isNotBlank() }
                 // B18: honor the admin's response watermark when present.
                 watermarkFlow.value = it.ui?.response_watermark?.takeIf { w -> w.isNotBlank() }
+                // B19: drive connector credentials for the picker sheets.
+                googleDriveFlow.value = it.google_drive
+                oneDriveFlow.value = it.onedrive
             }
             global.await()?.let { globalDefaultFeatureIds = it.orEmpty() }
             settings.await()?.let { userSettingsSnapshot = it }

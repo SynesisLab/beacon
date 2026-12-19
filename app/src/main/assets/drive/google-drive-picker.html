@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<!--
+  B19 · Google Drive picker (Beacon mobile adaptation of the web's
+  google-drive-picker.ts). Hosted in a WebView by DrivePickerSheet.
+
+  Wire parity with the web client:
+    - GSI token client, scope drive.file            (google-drive-picker.ts:75-92)
+    - DocsView LIST, no folders, the web's mime filter (:175-186)
+    - google-apps export mapping + ?alt=media fetch (:122-137)
+
+  The OAuth consent rides a popup (GIS window.open); DrivePickerSheet adopts
+  it and delivers the token back through the JS bridge. Selected files are
+  fetched here and handed back base64-encoded via Beacon.onFiles.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; background: #fff;
+    font-family: system-ui, -apple-system, sans-serif; color: #1f1f1f; }
+  #wrap { display: flex; flex-direction: column; height: 100%; }
+  #status { padding: 14px 16px; font-size: 14px; line-height: 1.5; }
+  #status.error { color: #b3261e; }
+  #picker { flex: 1; min-height: 0; }
+  #picker iframe { width: 100%; height: 100%; border: 0; }
+  button { font: inherit; padding: 10px 18px; border-radius: 10px; border: 1px solid #ccc;
+    background: #1a73e8; color: #fff; cursor: pointer; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="status">Loading Google Drive…</div>
+  <div id="signin" class="hidden" style="padding: 0 16px 12px;">
+    <button id="signinBtn">Sign in with Google</button>
+  </div>
+  <div id="picker"></div>
+</div>
+
+<script src="https://accounts.google.com/gsi/client"></script>
+<script src="https://apis.google.com/js/api.js"></script>
+<script>
+'use strict';
+
+var statusEl = document.getElementById('status');
+var signinEl = document.getElementById('signin');
+var pickerEl = document.getElementById('picker');
+
+function setStatus(msg, isError) {
+  statusEl.textContent = msg;
+  statusEl.className = isError ? 'error' : '';
+}
+
+// The token client callback — DrivePickerSheet may also deliver a token
+// straight from the consent popup via window.__onToken (the popup's
+// postMessage has no opener inside a WebView).
+var tokenClient = null;
+var currentToken = null;
+
+function onTokenResponse(resp) {
+  if (!resp || !resp.access_token) {
+    setStatus('Sign-in did not complete.', true);
+    return;
+  }
+  currentToken = resp.access_token;
+  setStatus('Opening Drive…');
+  openPicker(resp.access_token);
+}
+
+// Called by DrivePickerSheet when the consent popup hands back a token.
+window.__onToken = function (token) {
+  onTokenResponse({ access_token: token });
+};
+
+function openPicker(token) {
+  var view = new google.picker.DocsView()
+    .setMode(google.picker.DocsViewMode.LIST)
+    .setIncludeFolders(false)
+    .setSelectFolderEnabled(false)
+    .setMimeTypes(
+      'application/pdf,text/plain,' +
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document,' +
+      'application/vnd.google-apps.document,' +
+      'application/vnd.google-apps.spreadsheet,' +
+      'application/vnd.google-apps.presentation'
+    );
+  var builder = new google.picker.PickerBuilder()
+    .enableFeature(google.picker.Feature.NAV_HIDDEN)
+    .enableFeature(google.picker.Feature.MULTISELECT_ENABLED)
+    .addView(view)
+    .setOAuthToken(token)
+    .setDeveloperKey(creds.api_key || '')
+    // drive.file only grants access to picked files when the picker knows the
+    // project number (google-drive-picker.ts:189-190).
+    .setAppId((creds.client_id || '').split('-')[0])
+    .setCallback(onPickerResult);
+  builder.build().setVisible(true);
+  setStatus('');
+  statusEl.className = 'hidden';
+}
+
+function onPickerResult(data) {
+  var action = data[google.picker.Response.ACTION];
+  if (action === google.picker.Action.CANCEL) {
+    setStatus('No files were selected from Google Drive.');
+    return;
+  }
+  if (action !== google.picker.Action.PICKED) return;
+  var docs = data[google.picker.Response.DOCUMENTS] || [];
+  if (!docs.length) {
+    setStatus('No files were selected from Google Drive.');
+    return;
+  }
+  setStatus('Downloading ' + docs.length + ' file' + (docs.length > 1 ? 's' : '') + '…');
+  Promise.all(docs.map(function (doc) { return downloadDoc(doc, currentToken); }))
+    .then(function (files) {
+      Beacon.onFiles(JSON.stringify(files));
+    })
+    .catch(function (err) {
+      setStatus('Download failed: ' + (err && err.message ? err.message : err), true);
+    });
+}
+
+// google-apps files export to a text format; everything else downloads raw
+// (google-drive-picker.ts:122-137).
+function downloadDoc(doc, token) {
+  var fileId = doc[google.picker.Document.ID];
+  var fileName = doc[google.picker.Document.NAME];
+  var mimeType = doc[google.picker.Document.MIME_TYPE] || '';
+  var url;
+  if (mimeType.indexOf('google-apps') !== -1) {
+    var exportFormat;
+    if (mimeType.indexOf('document') !== -1) exportFormat = 'text/plain';
+    else if (mimeType.indexOf('spreadsheet') !== -1) exportFormat = 'text/csv';
+    else if (mimeType.indexOf('presentation') !== -1) exportFormat = 'text/plain';
+    else exportFormat = 'application/pdf';
+    url = 'https://www.googleapis.com/drive/v3/files/' + fileId +
+      '/export?mimeType=' + encodeURIComponent(exportFormat);
+  } else {
+    url = 'https://www.googleapis.com/drive/v3/files/' + fileId + '?alt=media';
+  }
+  return fetch(url, { headers: { Authorization: 'Bearer ' + token } })
+    .then(function (res) {
+      if (!res.ok) throw new Error('Download failed (' + res.status + ')');
+      return res.blob();
+    })
+    .then(function (blob) {
+      return blobToBase64(blob).then(function (b64) {
+        return { name: fileName, mime: mimeType || 'application/octet-stream', base64: b64 };
+      });
+    });
+}
+
+function blobToBase64(blob) {
+  return new Promise(function (resolve, reject) {
+    var reader = new FileReader();
+    reader.onloadend = function () {
+      // result is "data:<mime>;base64,<payload>" — strip the prefix.
+      var result = reader.result || '';
+      var idx = result.indexOf(',');
+      resolve(idx >= 0 ? result.slice(idx + 1) : result);
+    };
+    reader.onerror = function () { reject(new Error('File read failed')); };
+    reader.readAsDataURL(blob);
+  });
+}
+
+// ── boot ────────────────────────────────────────────────────────────────────
+var creds = null;
+function boot() {
+  try {
+    creds = JSON.parse(Beacon.credentials());
+  } catch (e) {
+    setStatus('Drive credentials unavailable.', true);
+    return;
+  }
+  if (!creds || !creds.client_id) {
+    setStatus('Google Drive is not configured on this server.', true);
+    return;
+  }
+  gapi.load('picker', function () {
+    pickerReady = true;
+    tokenClient = google.accounts.oauth2.initTokenClient({
+      client_id: creds.client_id,
+      scope: 'https://www.googleapis.com/auth/drive.file',
+      callback: onTokenResponse,
+    });
+    // Try silent first; fall back to an explicit consent button.
+    tokenClient.requestAccessToken({ prompt: '' });
+    // If silent auth produced nothing within a moment, show the button.
+    setTimeout(function () {
+      if (!pickerEl.firstChild) {
+        signinEl.className = '';
+        setStatus('Sign in to pick files from Google Drive.');
+      }
+    }, 1200);
+  });
+}
+
+document.getElementById('signinBtn').addEventListener('click', function () {
+  if (tokenClient) tokenClient.requestAccessToken({ prompt: 'consent' });
+});
+
+// The GSI + gapi scripts load async; wait for both before booting.
+function scriptsReady() {
+  return typeof google !== 'undefined' && google.accounts && google.accounts.oauth2 &&
+    typeof gapi !== 'undefined' && gapi.load;
+}
+(function waitForScripts() {
+  if (scriptsReady()) { boot(); return; }
+  setTimeout(waitForScripts, 120);
+})();
+</script>
+</body>
+</html>

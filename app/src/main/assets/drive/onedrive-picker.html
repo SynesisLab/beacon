@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<!--
+  B19 · OneDrive picker (Beacon mobile adaptation of the web's
+  onedrive-file-picker.ts). Hosted in a WebView by DrivePickerSheet.
+
+  Wire parity with the web client:
+    - MSAL PublicClientApplication, authority consumers (personal) or
+      sharepoint_tenant_id/common (organizations)   (onedrive-file-picker.ts:64-84)
+    - redirectUri = the instance origin             (:82)
+    - Graph download via the item content endpoint  (:254-284)
+
+  Mobile adaptation: the web's hosted picker opens a popup and talks over a
+  MessageChannel — two WebView instances don't share a JS context, so the
+  channel can't survive. Instead we list the drive via Graph
+  (/me/drive/root/children) and render a tappable file list here. The OAuth
+  consent rides a popup (MSAL window.open); DrivePickerSheet adopts it and
+  delivers the token back through the JS bridge.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; background: #fff;
+    font-family: system-ui, -apple-system, sans-serif; color: #1f1f1f; }
+  #wrap { display: flex; flex-direction: column; height: 100%; }
+  #status { padding: 14px 16px; font-size: 14px; line-height: 1.5; }
+  #status.error { color: #b3261e; }
+  #crumbs { padding: 0 16px 8px; font-size: 13px; }
+  #crumbs a { color: #0078d4; cursor: pointer; text-decoration: underline; }
+  #list { flex: 1; min-height: 0; overflow-y: auto; }
+  .row { display: flex; align-items: center; gap: 10px; padding: 12px 16px;
+    border-bottom: 1px solid #eee; font-size: 14px; }
+  .row.folder { cursor: pointer; }
+  .row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .meta { color: #888; font-size: 12px; }
+  #addbar { padding: 12px 16px; border-top: 1px solid #eee; }
+  button { font: inherit; padding: 10px 18px; border-radius: 10px; border: 1px solid #ccc;
+    background: #0078d4; color: #fff; cursor: pointer; }
+  button:disabled { background: #aaa; cursor: default; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="status">Loading OneDrive…</div>
+  <div id="signin" class="hidden" style="padding: 0 16px 12px;">
+    <div id="signinRow"></div>
+  </div>
+  <div id="crumbs" class="hidden"></div>
+  <div id="list"></div>
+  <div id="addbar" class="hidden">
+    <button id="addBtn" disabled>Add to chat</button>
+  </div>
+</div>
+
+<script src="https://alcdn.msauth.net/browser/2.38.3/js/msal-browser.min.js"></script>
+<script>
+'use strict';
+
+var statusEl = document.getElementById('status');
+var signinEl = document.getElementById('signin');
+var crumbsEl = document.getElementById('crumbs');
+var listEl = document.getElementById('list');
+var addbarEl = document.getElementById('addbar');
+var addBtn = document.getElementById('addBtn');
+
+var authorityType = 'personal'; // or 'organizations'
+var creds = null;
+var instanceUrl = '';
+var msal = null;
+var currentToken = null;
+// Folder navigation stack: [{name, path}] — path is the Graph children segment.
+var navStack = [];
+var selected = []; // [{name, mime, id}]
+
+function setStatus(msg, isError) {
+  statusEl.textContent = msg;
+  statusEl.className = isError ? 'error' : '';
+}
+function show(el) { el.className = ''; }
+function hide(el) { el.className = 'hidden'; }
+
+// ── auth ────────────────────────────────────────────────────────────────────
+function buildMsal() {
+  var isOrg = authorityType === 'organizations';
+  var clientId = isOrg ? creds.client_id_business : creds.client_id_personal;
+  if (!clientId) {
+    setStatus((isOrg ? 'OneDrive (business)' : 'OneDrive (personal)') +
+      ' is not configured on this server.', true);
+    return null;
+  }
+  var authorityEndpoint = isOrg ? (creds.sharepoint_tenant_id || 'common') : 'consumers';
+  return new Msal.PublicClientApplication({
+    auth: {
+      authority: 'https://login.microsoftonline.com/' + authorityEndpoint,
+      clientId: clientId,
+      redirectUri: instanceUrl, // the instance origin — what Azure has registered
+    },
+  });
+}
+
+function scopesFor() {
+  // onedrive-file-picker.ts:134-137 — organizations scope the SharePoint
+  // resource; personal uses the OneDrive delegated scope.
+  if (authorityType === 'organizations') {
+    var base = (creds.sharepoint_url || '').replace(/^https?:\/\//, '').replace(/\/$/, '');
+    return base ? ['https://' + base + '/.default'] : ['Files.Read'];
+  }
+  return ['OneDrive.ReadWrite'];
+}
+
+function startLogin() {
+  msal = buildMsal();
+  if (!msal) return;
+  var p = msal.initialize().then(function () {
+    // The consent popup's redirect is intercepted by DrivePickerSheet and
+    // delivered via window.__onToken; this promise never resolves in a
+    // WebView (the popup is a separate WebView), so swallow it.
+    return msal.loginPopup({ scopes: scopesFor() });
+  });
+  p.catch(function () { /* delivered via __onToken instead */ });
+}
+
+// Called by DrivePickerSheet when the consent popup hands back a token.
+window.__onToken = function (token) {
+  currentToken = token;
+  hide(signinEl);
+  setStatus('Loading files…');
+  loadChildren('');
+};
+
+// ── file list ───────────────────────────────────────────────────────────────
+function loadChildren(path) {
+  var url = 'https://graph.microsoft.com/v1.0/me/drive/root:' +
+    (path ? '/' + path + ':' : ':') + '/children';
+  fetch(url, { headers: { Authorization: 'Bearer ' + currentToken } })
+    .then(function (res) {
+      if (res.status === 401) throw new Error('Session expired — sign in again.');
+      if (!res.ok) throw new Error('List failed (' + res.status + ')');
+      return res.json();
+    })
+    .then(function (data) { renderList(data.value || []); })
+    .catch(function (err) { setStatus(err.message || String(err), true); });
+}
+
+function renderList(items) {
+  listEl.innerHTML = '';
+  selected = [];
+  updateAddBtn();
+  items.forEach(function (item) {
+    var row = document.createElement('div');
+    row.className = 'row' + (item.folder ? ' folder' : '');
+    if (item.folder) {
+      row.innerHTML = '<span class="name">📁 ' + esc(item.name) + '</span>' +
+        '<span class="meta">tap to open</span>';
+      row.addEventListener('click', function () {
+        navStack.push({ name: item.name, path: (navStack.length ? navStack[navStack.length - 1].path + '/' : '') + item.name });
+        renderCrumbs();
+        setStatus('Loading files…');
+        loadChildren(navStack[navStack.length - 1].path);
+      });
+    } else {
+      var cb = document.createElement('input');
+      cb.type = 'checkbox';
+      var mime = (item.file && item.file.mimeType) || 'application/octet-stream';
+      cb.addEventListener('change', function () {
+        if (cb.checked) selected.push({ name: item.name, mime: mime, id: item.id });
+        else selected = selected.filter(function (s) { return s.id !== item.id; });
+        updateAddBtn();
+      });
+      var nameSpan = document.createElement('span');
+      nameSpan.className = 'name';
+      nameSpan.textContent = item.name;
+      var meta = document.createElement('span');
+      meta.className = 'meta';
+      meta.textContent = item.size ? Math.max(1, Math.round(item.size / 1024)) + ' KB' : '';
+      row.appendChild(cb);
+      row.appendChild(nameSpan);
+      row.appendChild(meta);
+    }
+    listEl.appendChild(row);
+  });
+  if (!items.length) setStatus('This folder is empty.');
+  else setStatus('');
+}
+
+function renderCrumbs() {
+  if (!navStack.length) { hide(crumbsEl); return; }
+  show(crumbsEl);
+  crumbsEl.innerHTML = '';
+  var root = document.createElement('a');
+  root.textContent = 'OneDrive';
+  root.addEventListener('click', function () {
+    navStack = [];
+    renderCrumbs();
+    loadChildren('');
+  });
+  crumbsEl.appendChild(root);
+  navStack.forEach(function (entry, i) {
+    crumbsEl.appendChild(document.createTextNode(' / '));
+    var a = document.createElement('a');
+    a.textContent = entry.name;
+    a.addEventListener('click', function () {
+      navStack = navStack.slice(0, i + 1);
+      renderCrumbs();
+      loadChildren(entry.path);
+    });
+    crumbsEl.appendChild(a);
+  });
+}
+
+function esc(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function updateAddBtn() {
+  addBtn.disabled = selected.length === 0;
+  addBtn.textContent = selected.length
+    ? 'Add ' + selected.length + ' file' + (selected.length > 1 ? 's' : '') + ' to chat'
+    : 'Add to chat';
+}
+
+// ── download ────────────────────────────────────────────────────────────────
+addBtn.addEventListener('click', function () {
+  if (!selected.length) return;
+  addBtn.disabled = true;
+  setStatus('Downloading…');
+  Promise.all(selected.map(function (s) { return downloadItem(s); }))
+    .then(function (files) {
+      Beacon.onFiles(JSON.stringify(files));
+    })
+    .catch(function (err) {
+      setStatus('Download failed: ' + (err && err.message ? err.message : err), true);
+      addBtn.disabled = false;
+    });
+});
+
+function downloadItem(item) {
+  var url = 'https://graph.microsoft.com/v1.0/me/drive/items/' + item.id + '/content';
+  return fetch(url, { headers: { Authorization: 'Bearer ' + currentToken } })
+    .then(function (res) {
+      if (!res.ok) throw new Error(item.name + ': download failed (' + res.status + ')');
+      return res.blob();
+    })
+    .then(function (blob) {
+      return blobToBase64(blob).then(function (b64) {
+        return { name: item.name, mime: item.mime, base64: b64 };
+      });
+    });
+}
+
+function blobToBase64(blob) {
+  return new Promise(function (resolve, reject) {
+    var reader = new FileReader();
+    reader.onloadend = function () {
+      var result = reader.result || '';
+      var idx = result.indexOf(',');
+      resolve(idx >= 0 ? result.slice(idx + 1) : result);
+    };
+    reader.onerror = function () { reject(new Error('File read failed')); };
+    reader.readAsDataURL(blob);
+  });
+}
+
+// ── boot ────────────────────────────────────────────────────────────────────
+function boot() {
+  try {
+    creds = JSON.parse(Beacon.credentials());
+    instanceUrl = Beacon.instanceUrl();
+  } catch (e) {
+    setStatus('OneDrive credentials unavailable.', true);
+    return;
+  }
+  if (!creds || (!creds.client_id_personal && !creds.client_id_business)) {
+    setStatus('OneDrive is not configured on this server.', true);
+    return;
+  }
+  // The web shows a personal/business tab when BOTH clients are configured
+  // (InputMenu.svelte:640,899). Render one sign-in button per configured
+  // account type; each sets the authority and starts the popup login.
+  var signinRow = document.getElementById('signinRow');
+  function addSignIn(label, type) {
+    var b = document.createElement('button');
+    b.textContent = label;
+    b.style.marginRight = '8px';
+    b.addEventListener('click', function () {
+      authorityType = type;
+      startLogin();
+    });
+    signinRow.appendChild(b);
+  }
+  if (creds.client_id_personal) addSignIn('Sign in — Personal', 'personal');
+  if (creds.client_id_business) addSignIn('Sign in — Business', 'organizations');
+  show(signinEl);
+  setStatus('Sign in to pick files from OneDrive.');
+  show(addbarEl);
+}
+
+// The MSAL script loads async; wait for it before booting.
+(function waitForScripts() {
+  if (typeof Msal !== 'undefined' && Msal.PublicClientApplication) { boot(); return; }
+  setTimeout(waitForScripts, 120);
+})();
+</script>
+</body>
+</html>

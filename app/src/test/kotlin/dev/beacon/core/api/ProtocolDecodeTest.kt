@@ -8,6 +8,7 @@ import dev.beacon.core.api.dto.ServerUsage
 import dev.beacon.core.api.dto.VersionInfo
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -48,6 +49,40 @@ class ProtocolDecodeTest {
         val usage = json.decodeFromString<ServerUsage>("""{}""")
         assertEquals(emptyList<String>(), usage.model_ids)
         assertEquals(0, usage.user_count)
+    }
+
+    // B19 · GET /api/config google_drive + onedrive blocks (main.py:2627-2636)
+    // — the picker credentials. Decoded so the DrivePickerSheet can hand them
+    // to the WebView; absent blocks (connector unconfigured) yield nulls.
+    @Test
+    fun config_driveConnectorBlocks() {
+        val config = json.decodeFromString<AppConfig>(
+            """
+            {
+              "status": true,
+              "google_drive": {"client_id": "abc.apps.googleusercontent.com", "api_key": "gapi-key"},
+              "onedrive": {
+                "client_id_personal": "personal-id",
+                "client_id_business": "business-id",
+                "sharepoint_url": "https://contoso.sharepoint.com",
+                "sharepoint_tenant_id": "tenant-123"
+              }
+            }
+            """.trimIndent(),
+        )
+        assertEquals("abc.apps.googleusercontent.com", config.google_drive?.client_id)
+        assertEquals("gapi-key", config.google_drive?.api_key)
+        assertEquals("personal-id", config.onedrive?.client_id_personal)
+        assertEquals("business-id", config.onedrive?.client_id_business)
+        assertEquals("https://contoso.sharepoint.com", config.onedrive?.sharepoint_url)
+        assertEquals("tenant-123", config.onedrive?.sharepoint_tenant_id)
+    }
+
+    @Test
+    fun config_driveConnectorBlocksAbsentDecodesNull() {
+        val config = json.decodeFromString<AppConfig>("""{"status": true}""")
+        assertNull(config.google_drive)
+        assertNull(config.onedrive)
     }
 
     // GET /api/config — main.py:2289-2472 (subset fields; unknown keys tolerated)

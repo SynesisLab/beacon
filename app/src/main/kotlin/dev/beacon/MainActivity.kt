@@ -1136,6 +1136,8 @@ private fun BeaconChatSurface(
     val vm: ChatViewModel = hiltViewModel()
     var pickerOpen by rememberSaveable { mutableStateOf(false) }
     var addToChatOpen by rememberSaveable { mutableStateOf(false) }
+    /** B19 · the drive connector picker sheet (Google Drive / OneDrive). */
+    var drivePickerOpen by remember { mutableStateOf<dev.beacon.feature.chat.DrivePickerKind?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
 
     val docPicker = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -1417,6 +1419,14 @@ private fun BeaconChatSurface(
                 onCamera = { cameraPicker.launch(null) },
                 onPhotos = { photoPicker.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                 onFiles = { docPicker.launch(arrayOf("*/*")) },
+                onGoogleDrive = {
+                    addToChatOpen = false
+                    drivePickerOpen = dev.beacon.feature.chat.DrivePickerKind.GoogleDrive
+                },
+                onOneDrive = {
+                    addToChatOpen = false
+                    drivePickerOpen = dev.beacon.feature.chat.DrivePickerKind.OneDrive
+                },
                 onToggleWeb = vm::toggleWebSearch,
                 onToggleImage = vm::toggleImageGeneration,
                 onToggleCode = vm::toggleCodeInterpreter,
@@ -1425,6 +1435,19 @@ private fun BeaconChatSurface(
                 onToggleTerminal = vm::toggleOpenTerminal,
                 onSelectTerminal = vm::selectTerminal,
                 onDismiss = { addToChatOpen = false },
+            )
+        }
+        // B19 · drive connector picker (full-screen overlay, like the OAuth
+        // sheet): Google Drive / OneDrive file sources gated by the server.
+        drivePickerOpen?.let { kind ->
+            val chatUi = vm.ui.collectAsStateWithLifecycle().value
+            dev.beacon.feature.chat.DrivePickerSheet(
+                kind = kind,
+                googleDrive = chatUi.googleDrive,
+                oneDrive = chatUi.oneDrive,
+                instanceUrl = chatUi.instanceUrl,
+                onAttach = vm::attach,
+                onClose = { drivePickerOpen = null },
             )
         }
         if (authExpired) {
@@ -1494,6 +1517,31 @@ private fun BeaconChatSurface(
     } // BoxWithConstraints
 }
 
+/** ⊕ sheet source tile: a bordered box with a label — Camera / Photos / Files
+ *  and the B19 drive connectors share this style. A RowScope extension so the
+ *  tile fills its share of the row (weight). */
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.AddToChatSourceTile(
+    label: String,
+    onClick: () -> Unit,
+) {
+    androidx.compose.material3.Surface(
+        onClick = onClick,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+        color = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow,
+        border = androidx.compose.foundation.BorderStroke(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline),
+        modifier = Modifier.weight(1f),
+    ) {
+        androidx.compose.foundation.layout.Column(
+            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(vertical = 16.dp),
+        ) {
+            Text(label, style = androidx.compose.material3.MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
 /** ⊕ sheet feature chip: icon + label in a bordered box. ON = filled with the
  *  primary container (and ON-tinted icon/text), OFF = plain surface + outline. */
 @Composable
@@ -1555,6 +1603,9 @@ private fun AddToChatSheet(
     onCamera: () -> Unit,
     onPhotos: () -> Unit,
     onFiles: () -> Unit,
+    /** B19 · drive connector file sources (gated by the server config). */
+    onGoogleDrive: () -> Unit = {},
+    onOneDrive: () -> Unit = {},
     onToggleWeb: () -> Unit,
     onToggleImage: () -> Unit,
     onToggleCode: () -> Unit,
@@ -1589,6 +1640,25 @@ private fun AddToChatSheet(
                         ) {
                             Text(label, style = androidx.compose.material3.MaterialTheme.typography.labelLarge)
                         }
+                    }
+                }
+            }
+            // B19 · drive connectors (gated): Google Drive / OneDrive file
+            // sources. The web shows them as input-menu items
+            // (InputMenu.svelte:596,640); on mobile they join the source tiles.
+            val showGoogleDrive = gate?.enable_google_drive_integration == true
+            val showOneDrive = gate?.enable_onedrive_integration == true &&
+                (gate?.enable_onedrive_personal == true || gate?.enable_onedrive_business == true)
+            if (showGoogleDrive || showOneDrive) {
+                androidx.compose.foundation.layout.Row(
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (showGoogleDrive) {
+                        AddToChatSourceTile("Google Drive", onGoogleDrive)
+                    }
+                    if (showOneDrive) {
+                        AddToChatSourceTile("OneDrive", onOneDrive)
                     }
                 }
             }

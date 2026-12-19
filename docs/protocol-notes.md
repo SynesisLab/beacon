@@ -916,3 +916,47 @@ Deferred (web-only / no-op for mobile):
   (About.svelte:23). Beacon has no language picker / About page → no-op.
 - **Offline mode** (`offline_mode`) — an admin-settings display flag; Beacon is
   already offline-first (Room) → no-op.
+
+## Drive connectors: Google Drive + OneDrive pickers (2026-12-18, gap-analysis Phase 6 B19)
+
+B19 adds the two cloud-drive file sources to the ⊕ "Add to chat" sheet. Both
+are gated menu items on the web (InputMenu.svelte) and become source tiles on
+mobile. The gates were already decode-and-held in `ProtocolDtos.Features`;
+B19 adds the credential blocks + the picker surfaces.
+
+| Item | Evidence | file:line |
+| --- | --- | --- |
+| Google Drive gate | `features.enable_google_drive_integration` shows the menu item | InputMenu.svelte:596 |
+| OneDrive gate | `enable_onedrive_integration` AND (`enable_onedrive_personal` OR `enable_onedrive_business`) | InputMenu.svelte:91-94,640 |
+| Google credentials | `/api/config` `google_drive: {client_id, api_key}` — the GSI client + key | main.py:2627-2630 |
+| OneDrive credentials | `/api/config` `onedrive: {client_id_personal, client_id_business, sharepoint_url, sharepoint_tenant_id}` | main.py:2631-2636 |
+| Google auth | GSI `initTokenClient` scope `drive.file` + `requestAccessToken()` (popup) | google-drive-picker.ts:75-92 |
+| Google picker | `PickerBuilder` NAV_HIDDEN + MULTISELECT, DocsView LIST, no folders, the web's mime filter | google-drive-picker.ts:175-186 |
+| Google download | google-apps → `export?mimeType=` (document/presentation→text/plain, spreadsheet→text/csv, else application/pdf); else `?alt=media` | google-drive-picker.ts:122-137 |
+| OneDrive auth | MSAL `PublicClientApplication`, authority `consumers` (personal) or `sharepoint_tenant_id`/`common` (organizations), `redirectUri = window.location.origin` | onedrive-file-picker.ts:64-84 |
+| OneDrive scopes | organizations → `{sharepointUrl}/.default`; personal → `OneDrive.ReadWrite` | onedrive-file-picker.ts:134-137 |
+| OneDrive download | Graph `{endpoint}/drives/{driveId}/items/{id}` → `@content.downloadUrl` → fetch | onedrive-file-picker.ts:254-284 |
+
+Beacon deltas:
+- **Config** — `AppConfig.google_drive` / `AppConfig.onedrive` decoded
+  (`GoogleDriveConfig` / `OneDriveConfig`); they ride the /api/config fetch into
+  `UiState.googleDrive` / `UiState.oneDrive` (ChatViewModel flows).
+- **Gates** — AddToChatSheet shows a "Google Drive" tile when
+  `enable_google_drive_integration == true` and an "OneDrive" tile when
+  `enable_onedrive_integration == true && (enable_onedrive_personal ||
+  enable_onedrive_business)` (hide, don't crash).
+- **Pickers** — `DrivePickerSheet` hosts the connector's picker HTML
+  (`assets/drive/google-drive-picker.html`, `assets/drive/onedrive-picker.html`)
+  in a WebView, mirroring the web pickers. The OAuth consent rides a popup
+  (GIS/MSAL `window.open`); a popup WebView has no `window.opener`, so the
+  consent's postMessage would be lost — the popup's WebViewClient intercepts the
+  redirect URL (token in the fragment) AND re-injects an opener shim on every
+  navigation, delivering the token back via `window.__onToken`. Selected files
+  are fetched in the WebView and handed back base64-encoded; each is written
+  into the FileProvider-covered cache dir and attached like the camera path.
+- **OneDrive adaptation** — the web's hosted picker opens a popup and talks over
+  a MessageChannel; two WebView instances don't share a JS context, so the
+  channel can't survive. The mobile picker lists the drive via Graph
+  (`/me/drive/root/children`) and renders a tappable file list (folder
+  navigation + multi-select) instead. Personal/business sign-in buttons render
+  per configured client (the web's tab, InputMenu.svelte:899).

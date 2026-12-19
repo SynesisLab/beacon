@@ -298,6 +298,8 @@ listed here:
 | Camera tile | capture → upload → attach | POST /api/v1/files/ (UploadQueue §3) | live |
 | Photos tile | picker → upload → attach | same | live |
 | Files tile | SAF document upload | same | live |
+| Google Drive tile (gated) | GSI OAuth → Drive picker → download → attach | `google_drive.{client_id,api_key}` config (main.py:2627-2630); gate `enable_google_drive_integration` (InputMenu.svelte:596) | live |
+| OneDrive tile (gated) | MSAL OAuth → Graph file list → download → attach | `onedrive.{client_id_personal,client_id_business,sharepoint_url,sharepoint_tenant_id}` config (main.py:2631-2636); gate `enable_onedrive_integration` + personal/business (InputMenu.svelte:91-94,640) | live |
 | Attach Knowledge row | knowledge item → attached context | GET /api/v1/knowledge/ §4 | live |
 | Attach Notes row | note → attached/reference context | GET /api/v1/notes/ §4 | live |
 | Attach Webpage row | URL fetch → upload | FilesApi §3 | M5 |

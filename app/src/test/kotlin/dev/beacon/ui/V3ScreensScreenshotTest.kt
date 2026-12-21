@@ -8,12 +8,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.beacon.core.data.local.ChatEntity
 import dev.beacon.feature.home.BeaconSidebar
+import dev.beacon.feature.home.ChatDateClock
 import dev.beacon.feature.home.ChatsHomeActions
 import dev.beacon.feature.home.ChatsHomeScreen
 import dev.beacon.feature.home.ChatsHomeViewModel
 import dev.beacon.feature.home.SidebarActions
 import dev.beacon.feature.home.SidebarState
 import dev.beacon.ui.theme.BeaconTheme
+import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -42,14 +44,23 @@ class V3ScreensScreenshotTest {
 
     @Before
     fun freezeClock() {
-        // Move the shadow clock to the frozen reference so System.currentTimeMillis(),
-        // Instant.now() and LocalDate.now() all agree with the fixture's timestamps.
-        // Read the SHADOW clock (not System.currentTimeMillis()) so the delta is
-        // correct regardless of the shadow clock's initial value.
+        // Robolectric does NOT shadow System.currentTimeMillis (verified
+        // 2026-12-21: it stays the real wall clock in both looper modes), so
+        // the shadow-clock advanceBy below alone never reached the code under
+        // test — the goldens' date grouping drifted with the real date once it
+        // passed frozenNow (chats_home_* flipped Today → Yesterday). Freeze the
+        // hook the screen reads EXPLICITLY, and move the shadow clock too so
+        // any shadow-clock reader agrees.
+        ChatDateClock.nowMillis = { frozenNow }
         ShadowSystemClock.advanceBy(
             frozenNow - ShadowSystemClock.currentTimeMillis(),
             java.util.concurrent.TimeUnit.MILLISECONDS,
         )
+    }
+
+    @After
+    fun restoreClock() {
+        ChatDateClock.nowMillis = { System.currentTimeMillis() }
     }
 
     private val now = frozenNow

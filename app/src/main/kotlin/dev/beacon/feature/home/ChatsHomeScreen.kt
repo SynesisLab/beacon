@@ -758,9 +758,20 @@ private fun TagEditorSheet(
 
 // ── pure helpers (v2 §4.2 grouping; epoch-ms server truth) ───────────────────
 
+/**
+ * The wall-clock source the date grouping reads. Robolectric does NOT shadow
+ * System.currentTimeMillis (verified 2026-12-21: it stays the real wall clock
+ * in both looper modes), so the screenshot tests freeze this hook explicitly
+ * (V3ScreensScreenshotTest.freezeClock) — otherwise the goldens' grouping
+ * drifts with the real date once it passes the frozen fixture's date.
+ */
+internal object ChatDateClock {
+    var nowMillis: () -> Long = { System.currentTimeMillis() }
+}
+
 internal fun chatDateBucket(epochMillis: Long?): String {
     if (epochMillis == null || epochMillis <= 0) return "Earlier"
-    val today = java.time.LocalDate.now(ZoneId.systemDefault())
+    val today = Instant.ofEpochMilli(ChatDateClock.nowMillis()).atZone(ZoneId.systemDefault()).toLocalDate()
     val day = Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()).toLocalDate()
     return when (day) {
         today -> "Today"

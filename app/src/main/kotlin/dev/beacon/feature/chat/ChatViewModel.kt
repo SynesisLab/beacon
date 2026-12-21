@@ -1089,4 +1089,9 @@ class ChatViewModel @Inject constructor(
 object ShareSeed {
     var pending: String? = null
     val requestCount = MutableStateFlow(0)
+
+    /** C5 · the home-screen widget's tap-to-open chat: the chatId the widget
+     *  requested + a counter the nav host collects (mirrors [requestCount]). */
+    var openChatId: String? = null
+    val openChatCount = MutableStateFlow(0)
 }

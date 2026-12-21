@@ -60,5 +60,18 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <!-- C5 · home-screen widget (Glance): recent chats + a New-chat action. -->
+        <receiver
+            android:name=".feature.widget.RecentChatsWidgetReceiver"
+            android:exported="true"
+            android:label="Recent chats">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/recent_chats_widget_info" />
+        </receiver>
     </application>
 </manifest>

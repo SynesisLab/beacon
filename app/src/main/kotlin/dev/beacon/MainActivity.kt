@@ -125,6 +125,12 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
             }
         } else if (intent?.action == "dev.beacon.NEW_CHAT") {
             dev.beacon.feature.chat.ShareSeed.requestCount.value++
+        } else if (intent?.action == "dev.beacon.OPEN_CHAT") {
+            // C5 · the home-screen widget's chat row: open that chat.
+            intent.getStringExtra("chatId")?.let { chatId ->
+                dev.beacon.feature.chat.ShareSeed.openChatId = chatId
+                dev.beacon.feature.chat.ShareSeed.openChatCount.value++
+            }
         }
     }
 }
@@ -152,6 +158,16 @@ private fun BeaconNavHost(
                 dev.beacon.feature.chat.ShareSeed.requestCount.collect { count ->
                     if (count > 0 && snapshot.isOnboarded) {
                         nav.navigate("chat/new") { launchSingleTop = true }
+                    }
+                }
+            }
+            // C5 · the home-screen widget's chat row: open that chat.
+            LaunchedEffect(Unit) {
+                dev.beacon.feature.chat.ShareSeed.openChatCount.collect { count ->
+                    if (count > 0 && snapshot.isOnboarded) {
+                        dev.beacon.feature.chat.ShareSeed.openChatId?.let { chatId ->
+                            nav.navigate("chat/$chatId") { launchSingleTop = true }
+                        }
                     }
                 }
             }

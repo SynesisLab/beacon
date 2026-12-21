@@ -13,6 +13,7 @@ import dev.beacon.core.api.OwuiApi
 import dev.beacon.core.api.PromptRow
 import dev.beacon.core.api.ToolRow
 import dev.beacon.core.api.WorkspaceApis
+import dev.beacon.core.api.dto.OwuiModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -34,6 +35,7 @@ import javax.inject.Singleton
 @HiltViewModel
 class SurfaceViewModel @Inject constructor(
     private val loader: WorkspaceApisLoader,
+    private val apis: WorkspaceApis,
 ) : ViewModel() {
     val state: StateFlow<LoaderState> = loader.state
 
@@ -42,6 +44,66 @@ class SurfaceViewModel @Inject constructor(
     }
 
     fun refresh() = loader.refresh()
+
+    // ── C4 · prompts write (gated by promptsWriteGate in the UI) ─────────────
+
+    /** POST /api/v1/prompts/create → refresh the list. */
+    fun createPrompt(command: String, name: String, content: String) {
+        viewModelScope.launch {
+            apis.createPrompt(command.trim(), name.trim(), content)
+            loader.refreshPrompts()
+        }
+    }
+
+    /** POST /api/v1/prompts/id/{id}/update → refresh the list. */
+    fun updatePrompt(promptId: String, command: String, name: String, content: String) {
+        viewModelScope.launch {
+            apis.updatePrompt(promptId, command.trim(), name.trim(), content)
+            loader.refreshPrompts()
+        }
+    }
+
+    /** DELETE /api/v1/prompts/id/{id}/delete → refresh the list. */
+    fun deletePrompt(promptId: String) {
+        viewModelScope.launch {
+            apis.deletePrompt(promptId)
+            loader.refreshPrompts()
+        }
+    }
+
+    // ── C4 · models presets write (gated by modelsGate in the UI) ────────────
+
+    /** POST /api/v1/models/create → refresh the list. */
+    fun createModel(id: String, baseModelId: String?, name: String, description: String) {
+        viewModelScope.launch {
+            apis.createModel(id.trim(), baseModelId, name.trim(), description)
+            loader.refreshModels()
+        }
+    }
+
+    /** POST /api/v1/models/model/update (id in the body) → refresh the list. */
+    fun updateModel(id: String, baseModelId: String?, name: String, description: String) {
+        viewModelScope.launch {
+            apis.updateModel(id.trim(), baseModelId, name.trim(), description)
+            loader.refreshModels()
+        }
+    }
+
+    /** POST /api/v1/models/model/toggle?id= → refresh the list. */
+    fun toggleModel(id: String) {
+        viewModelScope.launch {
+            apis.toggleModel(id)
+            loader.refreshModels()
+        }
+    }
+
+    /** POST /api/v1/models/model/delete {id} → refresh the list. */
+    fun deleteModel(id: String) {
+        viewModelScope.launch {
+            apis.deleteModel(id)
+            loader.refreshModels()
+        }
+    }
 }
 
 data class LoaderState(
@@ -55,6 +117,15 @@ data class LoaderState(
     val prompts: List<PromptRow> = emptyList(),
     val tools: List<ToolRow> = emptyList(),
     val knowledge: List<KnowledgeRow> = emptyList(),
+    /** C4 · the WORKSPACE models list (GET /api/v1/models/list — the web's
+     *  Workspace Models section source, Models.svelte:211). Rows carry
+     *  is_active + write_access. */
+    val models: List<OwuiModel> = emptyList(),
+    /** C4 · the base-model picker source: the chat registry
+     *  (GET /api/models) minus machine-owned rows (web parity:
+     *  stores/index.ts:110-111 + machines.ts:39). Feeds the create editor's
+     *  base-model dropdown. */
+    val baseModels: List<OwuiModel> = emptyList(),
     val accountName: String? = null,
     val accountEmail: String? = null,
     val foldersGate: Boolean = false,
@@ -94,6 +165,13 @@ data class LoaderState(
      *  payload carries it (auths.py:256); gates the Workspace Skills section
      *  exactly like the web (Workspace.svelte:56). */
     val skillsGate: Boolean = false,
+    /** C4 · per-user workspace permission `prompts` (Workspace.svelte:55) —
+     *  gates the Workspace prompts WRITE affordances (＋ New prompt, edit /
+     *  delete). Read stays visible regardless (the list is the read path). */
+    val promptsWriteGate: Boolean = false,
+    /** C4 · per-user workspace permission `models` (Workspace.svelte:53,161) —
+     *  gates the Workspace Models section (list + write). */
+    val modelsGate: Boolean = false,
 )
 
 @Singleton
@@ -163,6 +241,8 @@ class WorkspaceApisLoader @Inject constructor(
                 runCatching { api.sessionUser() }.getOrNull()?.let { user ->
                     _state.value = _state.value.copy(
                         skillsGate = user.role == "admin" || user.permissions?.workspace?.skills == true,
+                        promptsWriteGate = user.role == "admin" || user.permissions?.workspace?.prompts == true,
+                        modelsGate = user.role == "admin" || user.permissions?.workspace?.models == true,
                     )
                 }
             }
@@ -176,7 +256,15 @@ class WorkspaceApisLoader @Inject constructor(
                 val p = async { safeSlot { apis.prompts() } }
                 val t = async { safeSlot { apis.tools() } }
                 val k = async { safeSlot { apis.knowledge() } }
-                val all = awaitAll(f, n, me, c, fl, p, t, k)
+                val m = async { safeSlot { apis.workspaceModels() } }
+                // C4 · the base-model picker source: the chat registry minus
+                // machine-owned rows (web parity: stores/index.ts:110-111).
+                val bm = async {
+                    safeSlot {
+                        api.models().items.filter { it.owned_by != "machine" && it.owned_by != "terminal" }
+                    }
+                }
+                val all = awaitAll(f, n, me, c, fl, p, t, k, m, bm)
                 @Suppress("UNCHECKED_CAST")
                 all as List<List<Any>?>
             }
@@ -191,6 +279,8 @@ class WorkspaceApisLoader @Inject constructor(
                 prompts = (results[5] as List<PromptRow>?) ?: _state.value.prompts,
                 tools = (results[6] as List<ToolRow>?) ?: _state.value.tools,
                 knowledge = (results[7] as List<KnowledgeRow>?) ?: _state.value.knowledge,
+                models = (results[8] as List<OwuiModel>?) ?: _state.value.models,
+                baseModels = (results[9] as List<OwuiModel>?) ?: _state.value.baseModels,
                 error = if (timedOut > 0) {
                     "One or more surfaces timed out — pull down to reload."
                 } else {
@@ -201,4 +291,22 @@ class WorkspaceApisLoader @Inject constructor(
     }
 
     private var configGateJob: kotlinx.coroutines.Job? = null
+
+    /** C4 · re-fetch ONLY the prompts list after a write (no full-refresh flash). */
+    fun refreshPrompts() {
+        scope.launch {
+            safeSlot { apis.prompts() }?.let { rows ->
+                _state.value = _state.value.copy(prompts = rows)
+            }
+        }
+    }
+
+    /** C4 · re-fetch ONLY the models list after a write (no full-refresh flash). */
+    fun refreshModels() {
+        scope.launch {
+            safeSlot { apis.workspaceModels() }?.let { rows ->
+                _state.value = _state.value.copy(models = rows)
+            }
+        }
+    }
 }

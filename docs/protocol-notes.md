@@ -1046,3 +1046,65 @@ tag list, so one `List<ChatTagRow>` decode serves all four routes.
 - Wire fixture: `ChatsTagsTest` (allTags/chatTags decode, addTag POST body,
   deleteTag DELETE-with-body). Goldens: `chats_home_tag_filter_light`,
   `chats_home_tag_editor_light`.
+
+## Prompts write: create / edit / delete (2026-12-19, gap-analysis §C C4)
+
+The Workspace prompts section was read-only; C4 adds the write path.
+`PromptForm` = {command, name, content, data?, meta?, tags?, …}
+(models/prompts.py:84-95); `PromptModel` = {id?, command, user_id, name,
+content, …} (prompts.py:44-58).
+
+| Route | Shape | Proof |
+| --- | --- | --- |
+| `POST /api/v1/prompts/create` `{command, name, content}` | → `PromptModel \| None`; gated by `workspace.prompts` / `workspace.prompts_import` or admin (403 otherwise) | prompts.py:139-198 |
+| `POST /api/v1/prompts/id/{id}/update` `{command, name, content}` | → `PromptModel \| None`; creator / access-grant / admin | prompts.py:241-303 |
+| `DELETE /api/v1/prompts/id/{id}/delete` | → bare bool (bodyless DELETE) | prompts.py:527 |
+
+- **Permission gate** — the write affordances (＋ New prompt, per-row ⋯
+  edit/delete) show for `role === 'admin' || permissions.workspace.prompts`
+  (Workspace.svelte:55,201 — same rule as the skills tab). The READ list stays
+  visible regardless. `SessionWorkspacePermissions.prompts` decodes the flag.
+- **Refused write = null, never a crash** — create/update answer
+  `PromptModel | None`; a 403 decodes to null (runCatching) and the list simply
+  doesn't change.
+- **State-driven screen** — WorkspaceScreen now takes `LoaderState` +
+  `WorkspaceActions` (like the other surfaces) so a golden can render it; the
+  host (MainActivity) owns the SurfaceViewModel.
+- Wire fixture: `PromptsWriteTest` (create POST body, update route, 403 → null,
+  bodyless delete). Golden: `workspace_prompts_write_light`.
+
+## Models presets write: create / edit / toggle / delete (2026-12-20, gap-analysis §C C4)
+
+The Workspace gained a Models section (web parity: Workspace.svelte:161-176 —
+the section shows for `role === 'admin' || permissions.workspace.models`).
+`ModelForm` = {id, base_model_id?, name, meta, params, access_grants?,
+is_active, commit_message?} (models/models.py:252-266); `ModelModel` adds
+version_id/user_id/access_grants/is_active/updated_at/created_at
+(models/models.py:208-227).
+
+| Route | Shape | Proof |
+| --- | --- | --- |
+| `GET /api/v1/models/list?page=1` | → `{items, total}`; rows carry `is_active` + `write_access` (models.py:296-308) | models.py:238-317 |
+| `POST /api/v1/models/create` `{id, base_model_id?, name, meta, params}` | → `ModelModel \| None`; gated by `workspace.models` / admin (401 otherwise); non-admins REQUIRE base_model_id (models.py:390-394) | models.py:355-449 |
+| `POST /api/v1/models/model/update` — the id rides the BODY (models.py:1188-1193), NOT the path | → `ModelModel \| None` | models.py:1188-1268 |
+| `POST /api/v1/models/model/toggle?id={id}` — the id rides a QUERY param (models.py:1141-1143, no annotation → query; the web encodes it, apis/models.ts:294-297 — ids may contain `/` and `&`) | → `ModelResponse \| None`; 200 = toggled | models.py:1139-1186 |
+| `POST /api/v1/models/model/delete` `{id}` (ModelIdForm, models.py:787-788) — a POST with a body, NOT a DELETE | → bare bool | models.py:1344-1384 |
+
+- **meta/params are REQUIRED** by ModelForm (models.py:262-263) but every
+  ModelMeta/ModelParams field has a default — the minimal shapes
+  `meta: {description}` + `params: {}` are valid.
+- **Permission gate** — the Models section shows for
+  `role === 'admin' || permissions.workspace.models` (Workspace.svelte:53,161);
+  the per-row ⋯ menu additionally requires the row's `write_access`
+  (models.py:296-308 — creator / access-grant / admin+BYPASS), same rule as
+  Skills rows. `SessionWorkspacePermissions.models` decodes the flag.
+- **Base-model picker** — the create editor's base-model dropdown lists the
+  chat registry (`GET /api/models`) minus machine-owned rows (web parity:
+  stores/index.ts:110-111 + machines.ts:39 — `owned_by === 'machine' ||
+  'terminal'`). `OwuiModel.owned_by` decodes the kind.
+- **Refused write = null, never a crash** — create/update answer
+  `ModelModel | None`; a 401 decodes to null (runCatching) and the list simply
+  doesn't change.
+- Wire fixture: `ModelsWriteTest` (create body incl. meta/params, null
+  base_model_id omitted, update route, toggle query encoding, delete body,
+  401 → null, list envelope decode). Golden: `workspace_models_write_light`.

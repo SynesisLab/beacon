@@ -11,6 +11,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import dev.beacon.core.api.dto.ChatPayload
+import dev.beacon.core.api.dto.ModelsPage
+import dev.beacon.core.api.dto.OwuiModel
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -77,6 +79,8 @@ class WorkspaceApis @Inject constructor(
     private val json: Json,
     private val source: InstanceSource,
 ) {
+    private val jsonType = "application/json; charset=utf-8".toMediaTypeOrNull()
+
     private fun get(path: String) = Request.Builder().url(joinUrl(requireInstance(), path)).get().build()
 
     suspend fun folders(): List<FolderRow> = withContext(Dispatchers.IO) {
@@ -101,6 +105,144 @@ class WorkspaceApis @Inject constructor(
     suspend fun prompts(): List<PromptRow> = withContext(Dispatchers.IO) {
         client.newCall(get("/api/v1/prompts/")).await().decodeJson(ListSerializer(PromptRow.serializer()), json)
     }
+
+    // ── C4 · prompts write (verified: prompts.py:139 create / :241 update /
+    // :527 delete). create/update take PromptForm {command, name, content} and
+    // answer PromptModel | None — a refused write (no workspace.prompts
+    // permission, prompts.py:148-160) is a 403 → null, never a crash.
+
+    /** POST /api/v1/prompts/create {command, name, content} → the new PromptRow. */
+    suspend fun createPrompt(command: String, name: String, content: String): PromptRow? =
+        withContext(Dispatchers.IO) {
+            val body = buildJsonObject {
+                put("command", command)
+                put("name", name)
+                put("content", content)
+            }
+            runCatching {
+                client.newCall(
+                    Request.Builder()
+                        .url(joinUrl(requireInstance(), "/api/v1/prompts/create"))
+                        .post(json.encodeToString(JsonObject.serializer(), body).toRequestBody(jsonType))
+                        .build(),
+                ).await().decodeJson(PromptRow.serializer(), json)
+            }.getOrNull()
+        }
+
+    /** POST /api/v1/prompts/id/{id}/update {command, name, content} → the updated PromptRow. */
+    suspend fun updatePrompt(promptId: String, command: String, name: String, content: String): PromptRow? =
+        withContext(Dispatchers.IO) {
+            val body = buildJsonObject {
+                put("command", command)
+                put("name", name)
+                put("content", content)
+            }
+            runCatching {
+                client.newCall(
+                    Request.Builder()
+                        .url(joinUrl(requireInstance(), "/api/v1/prompts/id/$promptId/update"))
+                        .post(json.encodeToString(JsonObject.serializer(), body).toRequestBody(jsonType))
+                        .build(),
+                ).await().decodeJson(PromptRow.serializer(), json)
+            }.getOrNull()
+        }
+
+    /** DELETE /api/v1/prompts/id/{id}/delete → bare bool (prompts.py:527). */
+    suspend fun deletePrompt(promptId: String): Boolean = withContext(Dispatchers.IO) {
+        client.newCall(
+            Request.Builder().url(joinUrl(requireInstance(), "/api/v1/prompts/id/$promptId/delete")).delete().build(),
+        ).await().use { it.isSuccessful }
+    }
+
+    // ── C4 · models presets write (verified: models.py:355 create / :1188
+    // update / :1139 toggle / :1344 delete). ModelForm = {id, base_model_id?,
+    // name, meta, params, access_grants?, is_active, commit_message?}
+    // (models.py:252-266); create/update answer ModelModel | None — a refused
+    // write (no workspace.models permission) is a 401 → null, never a crash.
+
+    /** GET /api/v1/models/list?page=1 → the WORKSPACE models list (the web's
+     *  Workspace Models section source, Models.svelte:211). Rows carry
+     *  is_active + write_access (models.py:296-308). */
+    suspend fun workspaceModels(): List<OwuiModel> = withContext(Dispatchers.IO) {
+        client.newCall(get("/api/v1/models/list?page=1")).await()
+            .decodeJson(ModelsPage.serializer(), json).items
+    }
+
+    /** POST /api/v1/models/create {id, base_model_id?, name, meta, params} →
+     *  the new OwuiModel. [baseModelId] null = admin-style create (the server
+     *  requires it for non-admins, models.py:390-394). */
+    suspend fun createModel(
+        id: String,
+        baseModelId: String?,
+        name: String,
+        description: String,
+    ): OwuiModel? = withContext(Dispatchers.IO) {
+        runCatching {
+            client.newCall(
+                Request.Builder()
+                    .url(joinUrl(requireInstance(), "/api/v1/models/create"))
+                    .post(modelFormJson(id, baseModelId, name, description).toRequestBody(jsonType))
+                    .build(),
+            ).await().decodeJson(OwuiModel.serializer(), json)
+        }.getOrNull()
+    }
+
+    /** POST /api/v1/models/model/update — the id rides the BODY (models.py:1188-1193),
+     *  not the path. → the updated OwuiModel. */
+    suspend fun updateModel(
+        id: String,
+        baseModelId: String?,
+        name: String,
+        description: String,
+    ): OwuiModel? = withContext(Dispatchers.IO) {
+        runCatching {
+            client.newCall(
+                Request.Builder()
+                    .url(joinUrl(requireInstance(), "/api/v1/models/model/update"))
+                    .post(modelFormJson(id, baseModelId, name, description).toRequestBody(jsonType))
+                    .build(),
+            ).await().decodeJson(OwuiModel.serializer(), json)
+        }.getOrNull()
+    }
+
+    /** POST /api/v1/models/model/toggle?id={id} — the id rides a QUERY param
+     *  (models.py:1141-1143, no annotation → query; the web encodes it,
+     *  apis/models.ts:294-297 — model ids may contain `/` and `&`).
+     *  → 200 = toggled. URLEncoder (not android.net.Uri) so plain JUnit tests
+     *  can exercise it; ids match `^\S+$` (models.py:259) so the two encoders
+     *  agree on every valid id. */
+    suspend fun toggleModel(id: String): Boolean = withContext(Dispatchers.IO) {
+        client.newCall(
+            Request.Builder()
+                .url(joinUrl(requireInstance(), "/api/v1/models/model/toggle") + "?id=" + java.net.URLEncoder.encode(id, "UTF-8"))
+                .post("".toRequestBody(jsonType))
+                .build(),
+        ).await().use { it.isSuccessful }
+    }
+
+    /** POST /api/v1/models/model/delete {id} (ModelIdForm, models.py:787-788)
+     *  → bare bool. NOTE: a POST with a body, NOT a DELETE. */
+    suspend fun deleteModel(id: String): Boolean = withContext(Dispatchers.IO) {
+        client.newCall(
+            Request.Builder()
+                .url(joinUrl(requireInstance(), "/api/v1/models/model/delete"))
+                .post(buildJsonObject { put("id", id) }.let { json.encodeToString(JsonObject.serializer(), it) }.toRequestBody(jsonType))
+                .build(),
+        ).await().use { it.isSuccessful }
+    }
+
+    /** The ModelForm body shared by create/update: {id, base_model_id?, name,
+     *  meta: {description}, params: {}}. meta/params are REQUIRED by ModelForm
+     *  (models.py:262-263) but every ModelMeta/ModelParams field has a default,
+     *  so the minimal shapes are valid. */
+    private fun modelFormJson(id: String, baseModelId: String?, name: String, description: String): String =
+        buildJsonObject {
+            put("id", id)
+            if (baseModelId != null) put("base_model_id", baseModelId)
+            put("name", name)
+            put("meta", buildJsonObject { put("description", description) })
+            put("params", buildJsonObject { })
+        }.let { json.encodeToString(JsonObject.serializer(), it) }
 
     suspend fun tools(): List<ToolRow> = withContext(Dispatchers.IO) {
         client.newCall(get("/api/v1/tools/")).await().decodeJson(ListSerializer(ToolRow.serializer()), json)

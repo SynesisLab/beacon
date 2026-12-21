@@ -1081,14 +1081,28 @@ private fun SurfaceRoute(
                 }
             }
         }
-        "workspace" -> dev.beacon.feature.surfaces.WorkspaceScreen(
-            onBack = onBack,
-            onPrompt = { prompt ->
-                dev.beacon.feature.chat.ShareSeed.pending = promptContent(prompt)
-                nav.navigate(ROUTE_CHAT_NEW)
-            },
-            onSkills = { nav.navigate("surface/skills") },
-        )
+        "workspace" -> {
+            val vm: dev.beacon.feature.surfaces.SurfaceViewModel = hiltViewModel()
+            val state = vm.state.collectAsStateWithLifecycle().value
+            dev.beacon.feature.surfaces.WorkspaceScreen(
+                state = state,
+                actions = dev.beacon.feature.surfaces.WorkspaceActions(
+                    onPrompt = { prompt ->
+                        dev.beacon.feature.chat.ShareSeed.pending = promptContent(prompt)
+                        nav.navigate(ROUTE_CHAT_NEW)
+                    },
+                    onSkills = { nav.navigate("surface/skills") },
+                    createPrompt = vm::createPrompt,
+                    updatePrompt = vm::updatePrompt,
+                    deletePrompt = vm::deletePrompt,
+                    createModel = vm::createModel,
+                    updateModel = vm::updateModel,
+                    toggleModel = vm::toggleModel,
+                    deleteModel = vm::deleteModel,
+                ),
+                onBack = onBack,
+            )
+        }
         "skills" -> {
             // B7 skills surface: gated by the PER-USER workspace permission
             // `skills` (auths.py:256 — not a config flag); the drawer loader

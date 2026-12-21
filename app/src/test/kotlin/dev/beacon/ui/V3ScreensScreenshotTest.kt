@@ -180,6 +180,58 @@ class V3ScreensScreenshotTest {
     }
 
     @Test
+    fun workspace_prompts_write_light() {
+        // C4 · the Workspace prompts section with write affordances (＋ New
+        // prompt + per-row ⋯ edit/delete), gated by workspace.prompts.
+        render {
+            dev.beacon.feature.surfaces.WorkspaceScreen(
+                state = dev.beacon.feature.surfaces.LoaderState(
+                    loading = false,
+                    prompts = listOf(
+                        dev.beacon.core.api.PromptRow(
+                            id = "p1",
+                            command = "weather",
+                            name = "Weather",
+                            content = "What's the weather in Tokyo?",
+                        ),
+                    ),
+                    promptsWriteGate = true,
+                ),
+                actions = dev.beacon.feature.surfaces.WorkspaceActions(),
+                onBack = {},
+            )
+        }
+        capture("V3/workspace_prompts_write_light")
+    }
+
+    @Test
+    fun workspace_models_write_light() {
+        // C4 · the Workspace Models section with write affordances (＋ New
+        // model + per-row ⋯ edit/toggle/delete), gated by workspace.models;
+        // the row shows its id + inactive state.
+        render {
+            dev.beacon.feature.surfaces.WorkspaceScreen(
+                state = dev.beacon.feature.surfaces.LoaderState(
+                    loading = false,
+                    models = listOf(
+                        dev.beacon.core.api.dto.OwuiModel(
+                            id = "my-model",
+                            name = "My Model",
+                            base_model_id = "gpt-4o",
+                            is_active = false,
+                            write_access = true,
+                        ),
+                    ),
+                    modelsGate = true,
+                ),
+                actions = dev.beacon.feature.surfaces.WorkspaceActions(),
+                onBack = {},
+            )
+        }
+        capture("V3/workspace_models_write_light")
+    }
+
+    @Test
     fun chat_loading_light() {
         // An uncached OLD chat opened: tree still on the wire → the loading
         // state, NOT the landing hero (user report 2026-11-06).

@@ -139,7 +139,7 @@ features flags (ui.* / channels / memories) — hide, don't crash.
 | Memories (gated) | `GET /api/v1/memories/` | `add`, `/{id}/update`, `DELETE /{id}`, `DELETE /delete/user` (wipe) |
 | Channels (gated) | `GET /api/v1/channels/`, `GET /api/v1/channels/{id}/messages` | `POST /api/v1/channels/{id}/messages/post`; live `events:channel` room refetch (`OwuiSocket` + debounced quiet refetch). Encrypted (B13): Socket.IO relay `encryption:<action>` emits + `encryption:event` receives — status→start/join→bind (32-byte AES-256 key)→candidate/admit→welcome→mls packets; messages ride the socket only, never saved server-side (`EncryptedChannelViewModel` + `E2eeCrypto`; proofs: protocol-notes §Encrypted channels) |
 | Files | `GET /api/v1/files/?page=1&content=false` | open → native viewer / terminal server rows |
-| Workspace | `GET /api/v1/prompts/`, `/tools/`, `/knowledge/` (read-only today; tool-servers listing) | — (model editor = M4+ view-only first) |
+| Workspace | `GET /api/v1/prompts/`, `/tools/`, `/knowledge/` (read; tool-servers listing) | C4 prompts write: `POST /create`, `POST /id/{id}/update`, `DELETE /id/{id}/delete` (gated by `permissions.workspace.prompts`) — `WorkspaceApis` + state-driven `WorkspaceScreen` (proofs: protocol-notes §Prompts write); model editor = M4+ view-only first |
 | Skills (per-user gate) | `GET /api/v1/skills/list` (the ONLY wrapped `{items,total}`, rows carry `write_access`), `GET /id/{id}` (content), `GET /id/{id}/files` (summaries) | `POST /create` (server slugs the id), `POST /id/{id}/update` (fields-set), `POST /id/{id}/toggle` (EMPTY body), `DELETE /id/{id}/delete` (bare bool body) — `SkillsApis` + `SkillsScreen` (own VM; section inside Workspace gated by `permissions.workspace.skills` — NOT a config flag, auths.py:256; proofs: protocol-notes §Skills) |
 | Tasks (gated) | `GET /api/v1/tasks/?page=N` (50/page, `has_more`), `GET /api/v1/tasks/assignees?folder_id=` | `POST /create`, `POST /id/{id}/update` (fields-set — only edited fields), `DELETE /id/{id}/delete`, tag `POST`/`DELETE /id/{id}/tags` (DELETE carries a body) — `TasksApis` + `TasksScreen` (own VM; proofs: protocol-notes §Tasks) |
 | Automations (gated) | `GET /api/v1/automations/list?page=N` (30/page, BARE `{items,total}` — no `has_more`, derived; ns timestamps) | `POST /create`, `POST /{id}/update` (FULL REPLACE — echo meta/is_active/expires_at/folder_id), `POST /{id}/toggle` + `POST /{id}/run` (empty bodies), `DELETE /{id}/delete` (bare boolean body) — `AutomationsApis` + `AutomationsScreen` (own VM; proofs: protocol-notes §Automations) |
@@ -178,7 +178,7 @@ payloads MUST be org.json (nested-map toString gotcha).
 Auth/session: `/api/version`, `/api/config`, `/api/v1/auths/signin`,
 `/api/v1/auths/mfa/{verify,enroll/start,enroll/confirm}`, `/api/v1/auths/`,
 `/api/v1/users/user/settings`
-Models/defaults: `/api/v1/models/list?page=1`, `/api/v1/configs/models/defaults`, `/api/v1/configs/` (gates)
+Models/defaults: `/api/v1/models/list?page=1`, `/api/v1/configs/models/defaults`, `/api/v1/configs/` (gates); C4 write: `POST /api/v1/models/create`, `POST …/model/update`, `POST …/model/toggle?id=`, `POST …/model/delete`
 Completions: `POST /api/chat/completions`, `POST /api/chat/completed`, `POST /api/tasks/chat/{id}/stop`
 Messages: `GET,POST /api/v1/chats/{id}`, `POST …/messages/{messageId}` (edit), `…/resolve` (tool/ask), `POST /api/v1/evaluations/feedback`
 Chats: `GET /api/v1/chats/?page=N`, `/pinned`, `POST /new`, `DELETE /{id}`, `/{id}/pin|archive|share`, `GET /chats/folder/{id}`
@@ -589,8 +589,8 @@ adopts vs. ignores:
 | OWUI feature | Wire | Beacon v2 home | Status |
 | --- | --- | --- | --- |
 | Featured prompts → suggestions | /api/v1/prompts/ | landing chips (≤3) + Workspace Prompts tab | live (read) |
-| Prompts CRUD | /api/v1/prompts/* | — | web-only (write), M5+ read-edit |
-| Models (presets) CRUD | /api/v1/models/* | Workspace Models list | M4+ view → write later |
+| Prompts CRUD | /api/v1/prompts/* | Workspace Prompts tab: read list + C4 write (＋ New prompt, ⋯ edit/delete) gated by `workspace.prompts` | live |
+| Models (presets) CRUD | /api/v1/models/* | Workspace Models section: read list + C4 write (＋ New model, ⋯ edit/toggle/delete) gated by `workspace.models` (per-row ⋯ needs `write_access`) — `WorkspaceApis` + state-driven `WorkspaceScreen` (proofs: protocol-notes §Models write) | live |
 | Tools list + valves | /api/v1/tools/ | Workspace Tools tab | live (read) |
 | Tool servers (MCP/OpenAPI) | tool-servers listing | Workspace footer section | live (read) |
 | Functions / pipes editor | /api/v1/functions/ | — | web-only |

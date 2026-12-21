@@ -334,6 +334,21 @@ data class OwuiModel(
     /** /api/models only (ollama base models): currently resident in memory
      *  (utils/models.py:69 — `expires_at` present on the raw model). */
     val loaded: Boolean? = null,
+    /** C4 · /api/v1/models/list only (ModelModel.base_model_id, models.py:200 —
+     *  the upstream model this preset proxies). The chat-registry shape omits
+     *  it → null. Feeds the editor's base-model picker pre-selection. */
+    val base_model_id: String? = null,
+    /** C4 · /api/v1/models/list only (ModelModel.is_active, models.py:204 —
+     *  the soft-disable toggle). The chat-registry shape omits it → null. */
+    val is_active: Boolean? = null,
+    /** C4 · /api/v1/models/list only (ModelAccessResponse.write_access,
+     *  models.py:234-238 — creator / access-grant / admin+BYPASS). Gates the
+     *  per-row edit/toggle/delete affordances, same rule as Skills rows. */
+    val write_access: Boolean? = null,
+    /** C4 · the owning connection kind (base models only). The web's base-model
+     *  picker filters machines out (stores/index.ts:110-111 + machines.ts:39 —
+     *  `owned_by === 'machine' || 'terminal'`); null on workspace rows. */
+    val owned_by: String? = null,
 ) {
     val description: String? get() = info?.meta?.description ?: meta?.description
 
@@ -415,4 +430,12 @@ data class SessionPermissions(
 @Serializable
 data class SessionWorkspacePermissions(
     val skills: Boolean? = null,
+    /** C4 · the per-user prompts write permission (Workspace.svelte:55,201 —
+     *  the web shows its Workspace prompts section for
+     *  `role === 'admin' || permissions.workspace.prompts`). */
+    val prompts: Boolean? = null,
+    /** C4 · the per-user models permission (Workspace.svelte:53,161 — the web
+     *  shows its Workspace models section for
+     *  `role === 'admin' || permissions.workspace.models`). */
+    val models: Boolean? = null,
 )

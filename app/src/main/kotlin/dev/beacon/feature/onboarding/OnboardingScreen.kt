@@ -61,6 +61,8 @@ data class OnboardingActions(
     val startOAuth: (String) -> Unit,
     val closeOAuth: () -> Unit,
     val onOAuthResult: (OnboardingViewModel.OAuthResult) -> Unit,
+    // C5b — the login WebView's cookie capture (reverse-proxy session).
+    val onProxyCookies: (String?) -> Unit = {},
 )
 
 @Composable
@@ -102,6 +104,7 @@ fun OnboardingScreen(
                 instanceUrl = state.urlDraft,
                 onClose = actions.closeOAuth,
                 onResult = actions.onOAuthResult,
+                onProxyCookies = actions.onProxyCookies,
             )
         }
     }

@@ -115,6 +115,47 @@ class SessionStore @Inject constructor(
         _customHeaders.value = sanitized
     }
 
+    /**
+     * C5b · the captured reverse-proxy cookies (ADR-0012 follow-up). The
+     * sign-in WebView's CookieManager holds the instance origin's cookies;
+     * the non-managed ones (everything but `token`/`mfa_challenge`) are the
+     * proxy session. Captured at sign-in, stored in SecureStore (Keystore),
+     * cached hot here, and replayed by [dev.beacon.core.network.AuthInterceptor]
+     * on every same-origin request. Wiped on sign-out.
+     */
+    private val _proxyCookies = MutableStateFlow<Map<String, String>>(emptyMap())
+    val proxyCookies: StateFlow<Map<String, String>> = _proxyCookies.asStateFlow()
+
+    init {
+        scope.launch {
+            val stored = withContext(Dispatchers.IO) {
+                runCatching {
+                    ProxyCookieCapture.decode(secure.read(SecureStore.PROXY_COOKIES_ALIAS))
+                }.getOrDefault(emptyMap())
+            }
+            _proxyCookies.value = stored
+        }
+    }
+
+    fun proxyCookiesSnapshot(): Map<String, String> = _proxyCookies.value
+
+    /**
+     * The capture write path: parse the WebView's Cookie-header string, drop
+     * the managed cookies, store the rest encrypted, and update the hot
+     * snapshot. An empty capture deletes the alias (nothing to replay).
+     */
+    suspend fun adoptProxyCookies(cookieHeader: String?) {
+        val captured = ProxyCookieCapture.capture(cookieHeader)
+        withContext(Dispatchers.IO) {
+            if (captured.isEmpty()) {
+                secure.delete(SecureStore.PROXY_COOKIES_ALIAS)
+            } else {
+                secure.store(SecureStore.PROXY_COOKIES_ALIAS, ProxyCookieCapture.encode(captured))
+            }
+        }
+        _proxyCookies.value = captured
+    }
+
     fun instanceUrlSnapshot(): String? = snapshot.value.serverUrl.takeIf { it.isNotBlank() }
 
     suspend fun current(): ServerSettings = dataStore.data.first()
@@ -149,6 +190,7 @@ class SessionStore @Inject constructor(
         secure.deleteAll()
         clearAuthExpired()
         _customHeaders.value = emptyMap()
+        _proxyCookies.value = emptyMap()
         // Device-side preferences survive sign-out (theme, reasoning effort,
         // nav rows, banner dismissals, the remembered DOMAIN + caches) — only
         // auth + identity reset. The remembered serverUrl prefills the next

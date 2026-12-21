@@ -173,6 +173,14 @@ key). Screenshot tests cover populated + error states in both schemes;
 `CustomHeadersTest`/`HeadersEditorStateTest`/`InterceptorRulesTest` cover the
 rules tables.
 
+**Follow-up (C5b, 2026-12-21).** The deferred full WebView capture flow landed:
+`OAuthProviderSheet` now hands the instance origin's cookies back at sign-in
+(`onProxyCookies`), `ProxyCookieCapture` drops the managed `token`/`mfa_challenge`
+cookies, and `SessionStore.adoptProxyCookies` persists the rest in SecureStore
+(`proxy_cookies` alias) for `AuthInterceptor` to replay on same-origin requests.
+The pasted `Cookie` header stays the manual fallback (password/API-key sign-in
+has no WebView to capture from). See protocol-notes §"Proxy capture".
+
 ## ADR-0013 â€” HtmlCard inline rendering: WebView-per-card documents (M2-2)
 
 *Date:* 2026-11-04 · *Milestone:* M2-2 · *Requested:* by Anthony ("inline rendering system for things like frontier-ui within the chat window")

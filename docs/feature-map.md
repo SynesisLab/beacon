@@ -195,8 +195,8 @@ Sockets: `wss://…/ws/socket.io` (websocket-only) — rooms `events:chat`, `eve
 **Known gaps (deliberate, see CLAUDE.md audit):** composer feature toggles
 wire-ready but no UI (M3), context meter = show-when-sent, follow-up task
 autocomplete (M4+), workspace write flows (M4+ model editor), MCP-app frames
-confirm dialogs (M5+), app-lock/proxy capture (M5 remainder; the home-screen
-widget landed in C5).
+confirm dialogs (M5+), app-lock (M5 remainder; the home-screen widget and
+proxy capture landed in C5).
 
 ## 9. Mapping rules for new UI work
 
@@ -619,7 +619,7 @@ adopts vs. ignores:
 | Share-target / NEW_CHAT shortcut | Android intents (§9.3) | chat/new | live |
 | App lock | client biometric/device-credential gate (`AppLock`, TtsPlayer.kt:54; `MainActivity.kt:108-111`; Settings toggle) | gate at app open | live |
 | Home-screen widget (Glance) | — | `RecentChatsWidget`: recent chats (tap → open) + New-chat action; reads Room via a Hilt EntryPoint | live (C5) |
-| Proxy capture (WebView cookie + JWT) | — | §8 remainder — the full WebView capture flow (ADR-0012) | M5 (C5b) |
+| Proxy capture (WebView cookie + JWT) | `CookieManager.getCookie` → `ProxyCookieCapture` | the sign-in WebView's instance-origin cookies (minus managed `token`/`mfa_challenge`) are captured at sign-in, stored in SecureStore, replayed on same-origin requests (ADR-0012) | live (C5b) |
 | MCP app-frame confirm dialogs | — | approval dialog family | M5+ |
 
 ### 11.8 Admin plane → deliberate web-only

@@ -283,6 +283,16 @@ class OnboardingViewModel @Inject constructor(
         }
     }
 
+    /**
+     * C5b · the OAuth WebView's cookie capture (ADR-0012 follow-up): the
+     * instance origin's cookies — the reverse-proxy session — ride every
+     * same-origin OkHttp request from here on. The JWT half is the existing
+     * `token` cookie → [adoptOAuthToken]; this is the cookie half.
+     */
+    fun onProxyCookies(cookieHeader: String?) {
+        viewModelScope.launch { session.adoptProxyCookies(cookieHeader) }
+    }
+
     /** The OAuth token is the same session JWT a password sign-in yields
      *  (create_signin_response source='oauth', utils/auth.py:703-726) — it
      *  rides the Keystore under the password alias; the default-model chain

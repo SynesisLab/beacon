@@ -52,6 +52,7 @@ fun OAuthProviderSheet(
     instanceUrl: String,
     onClose: () -> Unit,
     onResult: (OnboardingViewModel.OAuthResult) -> Unit,
+    onProxyCookies: (String?) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -71,9 +72,14 @@ fun OAuthProviderSheet(
             val cookieManager = CookieManager.getInstance()
             var result: OnboardingViewModel.OAuthResult = OnboardingViewModel.OAuthResult.Undetermined
             repeat(pollAttempts) {
+                val originCookies = cookieManager.getCookie(url)
+                // C5b · the capture flow: hand the instance origin's cookies
+                // (the reverse-proxy session) back for Keystore persistence +
+                // same-origin replay. Idempotent — the ViewModel re-adopts.
+                onProxyCookies(originCookies)
                 result = OAuthCallback.parseResult(
                     url,
-                    cookieManager.getCookie(url),
+                    originCookies,
                     cookieManager.getCookie("$url${OAuthCallback.MFA_COOKIE_PATH}"),
                 )
                 if (result !is OnboardingViewModel.OAuthResult.Undetermined) return@launch

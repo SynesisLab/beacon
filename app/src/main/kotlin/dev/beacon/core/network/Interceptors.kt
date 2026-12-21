@@ -9,6 +9,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 private const val AUTHORIZATION = "Authorization"
+private const val COOKIE = "Cookie"
 
 /**
  * Single place encoding the credential/rules from * auth header + user headers attach to same-origin requests only; never to
@@ -19,17 +20,26 @@ private const val AUTHORIZATION = "Authorization"
  * Names/values with control characters are dropped defensively here even
  * though the editor validates them: OkHttp would throw, and a request must
  * never crash the caller.
+ *
+ * C5b · [proxyCookies] is the captured reverse-proxy session (the sign-in
+ * WebView's CookieManager cookies, minus the managed `token`/`mfa_challenge`).
+ * It rides same-origin requests as a `Cookie` header; a manual `Cookie` custom
+ * header (attached below) overrides it.
  */
 internal fun Request.attachInstanceAuth(
     instanceUrl: String?,
     bearer: String?,
     headers: Map<String, String>,
+    proxyCookies: String? = null,
 ): Request {
     if (instanceUrl.isNullOrBlank() || !sameOrigin(instanceUrl, url.toString())) return this
 
     val builder = newBuilder()
     if (bearer != null) {
         builder.header(AUTHORIZATION, "Bearer $bearer")
+    }
+    if (!proxyCookies.isNullOrBlank()) {
+        builder.header(COOKIE, proxyCookies)
     }
     headers.forEach { (name, value) ->
         val trimmedName = name.trim()
@@ -44,9 +54,14 @@ internal fun Request.attachInstanceAuth(
 
 /** Pure-JVM-friendly Interceptor for tests: rules identical to [AuthInterceptor]. */
 @Suppress("FunctionName")
-fun TestInterceptor(instanceUrl: String?, bearer: String?, headers: Map<String, String> = emptyMap()): Interceptor =
+fun TestInterceptor(
+    instanceUrl: String?,
+    bearer: String?,
+    headers: Map<String, String> = emptyMap(),
+    proxyCookies: String? = null,
+): Interceptor =
     Interceptor { chain ->
-        chain.proceed(chain.request().attachInstanceAuth(instanceUrl, bearer, headers))
+        chain.proceed(chain.request().attachInstanceAuth(instanceUrl, bearer, headers, proxyCookies))
     }
 
 @Singleton
@@ -56,8 +71,16 @@ class AuthInterceptor @Inject constructor(
     override fun intercept(chain: Interceptor.Chain): Response {
         val instanceUrl = session.instanceUrlSnapshot()
         val bearer = instanceUrl?.let { session.credentialFor(it) }
+        val proxyCookies = session.proxyCookiesSnapshot().let {
+            if (it.isEmpty()) null else dev.beacon.core.data.ProxyCookieCapture.encode(it)
+        }
         val response = chain.proceed(
-            chain.request().attachInstanceAuth(instanceUrl, bearer, session.customHeadersSnapshot()),
+            chain.request().attachInstanceAuth(
+                instanceUrl,
+                bearer,
+                session.customHeadersSnapshot(),
+                proxyCookies,
+            ),
         )
         // A 401 on a call that CARRIED credentials = dead token/key (M4
         // session-expiry surfacing). Permission denials ride 403, sign-in

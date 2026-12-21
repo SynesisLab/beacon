@@ -385,6 +385,7 @@ private fun BeaconNavHost(
                             startOAuth = vm::startOAuth,
                             closeOAuth = vm::closeOAuth,
                             onOAuthResult = vm::onOAuthResult,
+                            onProxyCookies = vm::onProxyCookies,
                         ),
                     )
                 }

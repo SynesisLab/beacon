@@ -77,6 +77,39 @@ class InterceptorRulesTest {
     }
 
     @Test
+    fun capturedProxyCookiesRideSameOriginRequests() {
+        // C5b · the captured reverse-proxy session rides same-origin requests.
+        val result = request("$instance/api/config")
+            .attachInstanceAuth(instance, "sk-abc", emptyMap(), "cf_clearance=abc; affinity=node-3")
+        assertEquals("cf_clearance=abc; affinity=node-3", result.header("Cookie"))
+    }
+
+    @Test
+    fun capturedProxyCookiesNeverLeaveTheOrigin() {
+        val result = request("https://tracker.evil.example.com/collect")
+            .attachInstanceAuth(instance, "sk-abc", emptyMap(), "cf_clearance=abc")
+        assertNull(result.header("Cookie"))
+    }
+
+    @Test
+    fun manualCookieHeaderOverridesCapturedCookies() {
+        // A pasted Cookie custom header wins over the captured session.
+        val result = request("$instance/api/config")
+            .attachInstanceAuth(instance, "sk-abc", mapOf("Cookie" to "pasted=1"), "captured=2")
+        assertEquals("pasted=1", result.header("Cookie"))
+    }
+
+    @Test
+    fun blankCapturedCookiesAttachNothing() {
+        val result = request("$instance/api/config")
+            .attachInstanceAuth(instance, "sk-abc", emptyMap(), "")
+        assertNull(result.header("Cookie"))
+        val nullResult = request("$instance/api/config")
+            .attachInstanceAuth(instance, "sk-abc", emptyMap(), null)
+        assertNull(nullResult.header("Cookie"))
+    }
+
+    @Test
     fun noInstanceMeansNoCredentials() {
         val result = request("$instance/api/config")
             .attachInstanceAuth(null, "sk-abc", emptyMap())

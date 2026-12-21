@@ -1108,3 +1108,36 @@ version_id/user_id/access_grants/is_active/updated_at/created_at
 - Wire fixture: `ModelsWriteTest` (create body incl. meta/params, null
   base_model_id omitted, update route, toggle query encoding, delete body,
   401 → null, list envelope decode). Golden: `workspace_models_write_light`.
+
+## Proxy capture: WebView cookie + JWT capture (2026-12-21, gap-analysis §C C5b)
+
+The sign-in WebView (`OAuthProviderSheet`) owns the global `CookieManager`;
+behind a reverse proxy the proxy sets its own cookies (Cloudflare clearance,
+session affinity, …) that OkHttp never sees. ADR-0012 deferred "the full
+WebView capture flow (grabbing cookies + JWT on the instance origin)" — C5b
+lands it. The capture is automatic at OAuth sign-in; the headers editor's
+pasted `Cookie` header remains the manual fallback.
+
+| Piece | Shape | Proof |
+| --- | --- | --- |
+| JWT half | the `token` cookie (httponly=false) → `adoptCredentials(Password, token)` — unchanged | oauth.py:2430-2437 |
+| Cookie half | `CookieManager.getCookie(instanceUrl)` → `ProxyCookieCapture.capture` drops the managed cookies, stores the rest in SecureStore (`proxy_cookies` alias), replayed as a `Cookie` header on same-origin requests | Interceptors.kt `attachInstanceAuth` |
+| Managed cookies | `token` (rides `Authorization: Bearer`) + `mfa_challenge` (names the MFA step) — never replayed as proxy cookies | oauth.py:2419-2427, 2430-2437 |
+
+- **Capture point** — `OAuthProviderSheet.reportIfCallback` fires
+  `onProxyCookies(originCookies)` on every cookie-store poll iteration
+  (idempotent; the ViewModel re-adopts). The proxy cookies are set by the
+  proxy BEFORE the OAuth flow, so they're present on the first read.
+- **Replay precedence** — captured cookies ride same-origin requests as a
+  `Cookie` header; a manual `Cookie` custom header (headers editor) overrides
+  them (`builder.header` replaces). Cross-origin requests never carry them
+  (same-origin rule, Interceptors.kt).
+- **Persistence** — SecureStore (Keystore AES/GCM) under `proxy_cookies`;
+  cached hot in `SessionStore._proxyCookies`; wiped on sign-out (§11
+  "credentials in Keystore only").
+- **Password / API-key sign-in** — no WebView, so no capture; the headers
+  editor's pasted `Cookie` header covers those users (the simple form).
+- Wire fixture: `ProxyCookieCaptureTest` (managed-cookie drop, odd input,
+  trim, encode round-trip, defensive decode) + `InterceptorRulesTest`
+  (captured cookies ride same-origin, never cross-origin, manual override,
+  blank attaches nothing).

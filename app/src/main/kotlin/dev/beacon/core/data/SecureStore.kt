@@ -77,7 +77,8 @@ class SecureStore @Inject constructor(
         }
     }
 
-    private fun aliases(): List<String> = listOf(API_KEY_ALIAS, AUTH_TOKEN_ALIAS, HEADERS_ALIAS)
+    private fun aliases(): List<String> =
+        listOf(API_KEY_ALIAS, AUTH_TOKEN_ALIAS, HEADERS_ALIAS, PROXY_COOKIES_ALIAS)
 
     private fun dir(): File = File(context.filesDir, "beacon/secrets").apply { mkdirs() }
 
@@ -109,5 +110,12 @@ class SecureStore @Inject constructor(
 
         /** The custom-headers JSON blob (M4 headers editor; values are gateway credentials). */
         const val HEADERS_ALIAS = "custom_headers"
+
+        /**
+         * The captured reverse-proxy cookie blob (C5b · ADR-0012 follow-up):
+         * the instance origin's non-managed cookies, grabbed from the sign-in
+         * WebView's CookieManager and replayed on same-origin OkHttp requests.
+         */
+        const val PROXY_COOKIES_ALIAS = "proxy_cookies"
     }
 }

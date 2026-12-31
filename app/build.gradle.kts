@@ -69,6 +69,12 @@ android {
             isIncludeAndroidResources = true
             all { test ->
                 test.maxHeapSize = "2g"
+                // Robolectric's default repo1.maven.org endpoint rate-limits hosted CI.
+                // Use Maven Central's canonical host for its runtime Android jars.
+                test.systemProperty(
+                    "robolectric.dependency.repo.url",
+                    "https://repo.maven.apache.org/maven2/",
+                )
             }
         }
     }

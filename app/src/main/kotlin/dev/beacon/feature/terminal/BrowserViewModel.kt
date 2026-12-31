@@ -15,14 +15,18 @@ import dev.beacon.core.rfb.RfbClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import timber.log.Timber
@@ -98,6 +102,10 @@ class BrowserViewModel @Inject constructor(
         val windowsVK: Int,
         val modifiers: Int,
         val down: Boolean,
+        /** DOM values supplied by [BrowserKeys]; defaults keep VNC/desktop callers simple. */
+        val key: String? = null,
+        val text: String? = null,
+        val commands: List<String> = emptyList(),
     )
 
     private val stream = sockets.get()
@@ -172,11 +180,22 @@ class BrowserViewModel @Inject constructor(
             return
         }
         viewUrl = resolved
+        // MachineSocket exposes a single-consumer channel. The previous
+        // attempt's collector may still be unwinding after cancellation; join
+        // it before opening the replacement socket so the two collectors never
+        // overlap. Events emitted by connect itself are buffered by MachineSocket.
+        eventJob?.cancelAndJoin()
+        eventJob = null
+        // Each attempt gets its own first-frame/state window. A previous
+        // successful connection must not disable the next attempt's timeout.
+        hasConnected = false
         // URL-token auth (machines.py:481-500): the token rides the URL path,
         // NO first-message auth. MachineSocket.connect flips http→ws.
         val opened = stream.connect("$resolved/stream", MachineAuth.UrlToken)
         if (!opened) {
-            scheduleRetry(myGeneration)
+            // A false return means no socket/event will arrive. Use the same
+            // increment/cap/retry path as a transport close.
+            onStreamClose(null, myGeneration)
             return
         }
         // 15 s connection timeout (ChromeBrowser.svelte:200) — closed when no
@@ -184,9 +203,13 @@ class BrowserViewModel @Inject constructor(
         timeoutJob?.cancel()
         timeoutJob = viewModelScope.launch {
             delay(15_000)
-            if (myGeneration == generation && !hasConnected) stream.disconnect()
+            if (myGeneration == generation && !hasConnected) {
+                stream.disconnect()
+                // MachineSocket.disconnect suppresses its own close callback;
+                // explicitly enter the retry path for this timed-out attempt.
+                onStreamClose(null, myGeneration)
+            }
         }
-        eventJob?.cancel()
         eventJob = viewModelScope.launch {
             stream.events.collect { event ->
                 if (myGeneration != generation) return@collect
@@ -195,7 +218,7 @@ class BrowserViewModel @Inject constructor(
         }
     }
 
-    private fun onStreamEvent(event: MachineSocketEvent, myGeneration: Int) {
+    private suspend fun onStreamEvent(event: MachineSocketEvent, myGeneration: Int) {
         when (event) {
             is MachineSocketEvent.Opened -> {
                 // ChromeBrowser.svelte:203-215 — announce capabilities on open.
@@ -234,7 +257,7 @@ class BrowserViewModel @Inject constructor(
         _ui.value = _ui.value.copy(status = null, phase = Phase.Live)
     }
 
-    private fun onText(text: String, myGeneration: Int) {
+    private suspend fun onText(text: String, myGeneration: Int) {
         val msg = runCatching { json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return
         when (msg["type"]?.jsonPrimitive?.content) {
             "state" -> {
@@ -274,7 +297,7 @@ class BrowserViewModel @Inject constructor(
     private fun drawFrame(bytes: ByteArray) {
         when (val frame = DesktopFrames.parse(bytes)) {
             is DesktopFrame.JpegRect -> {
-                canvas.drawJpeg(frame.x, frame.y, frame.w, frame.h, frame.jpeg)
+                canvas.drawJpeg(frame.width, frame.height, frame.x, frame.y, frame.w, frame.h, frame.jpeg)
                 ackFrame()
             }
 
@@ -302,10 +325,12 @@ class BrowserViewModel @Inject constructor(
         if (width > 0 && height > 0 && (canvas.width != width || canvas.height != height)) {
             canvas.resize(width, height)
         }
-        canvas.drawJpeg(0, 0, width, height, jpeg)
+        canvas.drawJpeg(width, height, 0, 0, width, height, jpeg)
     }
 
     private fun onStreamClose(code: Int?, myGeneration: Int) {
+        timeoutJob?.cancel()
+        timeoutJob = null
         stopVnc()
         transport = ""
         if (code != null && code in 4000..4999) {
@@ -324,28 +349,24 @@ class BrowserViewModel @Inject constructor(
         _ui.value = _ui.value.copy(error = null, status = if (hasConnected) "Reconnecting…" else "Connecting…")
         retryJob?.cancel()
         retryJob = viewModelScope.launch {
-            delay(minOf(1000L shl (attempts - 1), 10_000L))
-            if (myGeneration == generation) connect()
-        }
-    }
-
-    private fun scheduleRetry(myGeneration: Int) {
-        retryJob?.cancel()
-        retryJob = viewModelScope.launch {
-            delay(minOf(1000L shl (attempts - 1), 10_000L))
+            delay(retryDelayMs(attempts))
             if (myGeneration == generation) connect()
         }
     }
 
     // ── VNC fallback (ChromeBrowser.svelte:57-105) ────────────────────────
 
-    private fun startVnc(myGeneration: Int) {
+    private suspend fun startVnc(myGeneration: Int) {
         if (vncSocket != null || transport != "vnc") return
         val url = viewUrl ?: return
+        // A VNC retry replaces the MachineSocket instance. Join the old
+        // single-consumer collector before connecting its replacement.
+        vncEventJob?.cancelAndJoin()
+        vncEventJob = null
         val channel = sockets.get()
         val opened = channel.connect("$url/vnc", MachineAuth.UrlToken)
         if (!opened) {
-            scheduleVncRetry(myGeneration)
+            onVncClose(null, myGeneration)
             return
         }
         vncSocket = channel
@@ -354,9 +375,9 @@ class BrowserViewModel @Inject constructor(
             delay(15_000)
             if (myGeneration == generation && rfb?.connState != RfbClient.ConnState.CONNECTED) {
                 channel.disconnect()
+                onVncClose(null, myGeneration)
             }
         }
-        vncEventJob?.cancel()
         vncEventJob = viewModelScope.launch {
             channel.events.collect { event ->
                 if (myGeneration != generation) return@collect
@@ -411,6 +432,8 @@ class BrowserViewModel @Inject constructor(
     }
 
     private fun onVncClose(code: Int?, myGeneration: Int) {
+        vncTimeoutJob?.cancel()
+        vncTimeoutJob = null
         stopVnc()
         if (code != null && code in 4000..4999) {
             _ui.value = _ui.value.copy(
@@ -438,14 +461,6 @@ class BrowserViewModel @Inject constructor(
         vncSocket?.disconnect()
         vncSocket = null
         rfb = null
-    }
-
-    private fun scheduleVncRetry(myGeneration: Int) {
-        vncRetryJob?.cancel()
-        vncRetryJob = viewModelScope.launch {
-            delay(2000)
-            if (myGeneration == generation) startVnc(myGeneration)
-        }
     }
 
     /** VNCAuth password (novnc sendCredentials → _resumeAuthentication). */
@@ -517,17 +532,23 @@ class BrowserViewModel @Inject constructor(
     // ── Input (transport-aware) ───────────────────────────────────────────
 
     /** Pointer — [event] is the DOM mouse event name ("mousePressed" /
-     *  "mouseReleased" / "mouseMoved"). Touch sends left-button events; the
-     *  VNC transport re-interprets the button mask (1 = left). */
-    fun sendMouse(event: String, x: Int, y: Int) {
+     *  "mouseReleased" / "mouseMoved"). [buttons] and [button] come from the
+     *  shared pointer tracker; frames/Chrome use the DOM mask directly while
+     *  VNC converts it to RFB's bit order. */
+    fun sendMouse(
+        event: String,
+        x: Int,
+        y: Int,
+        buttons: Int = if (event == "mousePressed") 1 else 0,
+        button: String = "left",
+    ) {
         if (transport == "vnc") {
-            rfb?.sendPointerEvent(x, y, if (event == "mousePressed") 1 else 0)
+            rfb?.sendPointerEvent(x, y, domButtonsToRfb(buttons))
             return
         }
-        val buttons = if (event == "mousePressed") 1 else 0
         val clickCount = if (event == "mouseMoved") 0 else 1
         stream.send(
-            """{"type":"mouse","event":"$event","x":$x,"y":$y,"button":"left",""" +
+            """{"type":"mouse","event":"$event","x":$x,"y":$y,"button":"$button",""" +
                 """"buttons":$buttons,"clickCount":$clickCount,"modifiers":0}"""
         )
     }
@@ -543,20 +564,32 @@ class BrowserViewModel @Inject constructor(
             return
         }
         val printable = input.unicodeChar != 0 && input.keysym == 0
-        val key = if (printable) input.unicodeChar.toChar().toString() else keyNameFor(input.domCode)
-        val text = if (input.down && printable) input.unicodeChar.toChar().toString() else null
-        val cmd = buildString {
-            append("""{"type":"key","event":"${if (input.down) "keyDown" else "keyUp"}","""")
-            append(""""code":${jsonString(input.domCode.orEmpty())},"key":${jsonString(key)},""")
-            if (text != null) append(""""text":${jsonString(text)},""")
-            append(""""windowsVirtualKeyCode":${input.windowsVK},"modifiers":${input.modifiers}}""")
+        val key = input.key ?: if (printable) input.unicodeChar.toChar().toString() else keyNameFor(input.domCode)
+        val unmodified = input.modifiers and (2 or 4) == 0
+        val text = input.text ?: if (input.down && printable && unmodified) {
+            input.unicodeChar.toChar().toString()
+        } else {
+            null
         }
-        stream.send(cmd)
+        val payload = buildJsonObject {
+            put("type", "key")
+            put("event", if (input.down) "keyDown" else "keyUp")
+            put("code", input.domCode.orEmpty())
+            put("key", key)
+            if (input.commands.isNotEmpty()) {
+                put("commands", JsonArray(input.commands.map { JsonPrimitive(it) }))
+            }
+            text?.let { put("text", it) }
+            put("windowsVirtualKeyCode", input.windowsVK)
+            put("modifiers", input.modifiers)
+        }
+        stream.send(payload.toString())
     }
 
     /** DOM key name for a DOM code (ChromeBrowser.svelte:160 maps the four
      *  modifier keys; everything else uses the code as the key). */
     private fun keyNameFor(domCode: String?): String = when (domCode) {
+        "Space" -> " "
         "ShiftLeft", "ShiftRight" -> "Shift"
         "ControlLeft", "ControlRight" -> "Control"
         "AltLeft", "AltRight" -> "Alt"
@@ -570,6 +603,13 @@ class BrowserViewModel @Inject constructor(
     private fun parseAddress(input: String): String? = parseAddress(input, currentUrl)
 
     companion object {
+        /** ChromeBrowser.svelte's 1 s doubling delay, capped at 10 s. Attempts
+         *  are one-based; the coerce also keeps a stale/duplicate close harmless. */
+        internal fun retryDelayMs(attempt: Int): Long {
+            val exponent = (attempt.coerceAtLeast(1) - 1).coerceAtMost(10)
+            return minOf(1000L shl exponent, 10_000L)
+        }
+
         /** Pure address parsing — see [parseAddress]. [currentUrl] is the
          *  base for relative ("/path", "?query", "#frag") inputs. */
         internal fun parseAddress(input: String, currentUrl: String): String? {

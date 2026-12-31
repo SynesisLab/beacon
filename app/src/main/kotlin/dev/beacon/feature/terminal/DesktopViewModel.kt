@@ -11,6 +11,7 @@ import dev.beacon.core.network.machine.MachineSocket
 import dev.beacon.core.network.machine.MachineSocketEvent
 import dev.beacon.core.rfb.RfbClient
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -118,6 +119,11 @@ class DesktopViewModel @Inject constructor(
             _ui.value = _ui.value.copy(phase = Phase.Error, error = "Could not resolve the desktop socket.")
             return
         }
+        // MachineSocket has one event consumer. Join the previous attempt's
+        // collector before replacing the socket; connect-time events are
+        // buffered until the new collector starts.
+        eventJob?.cancelAndJoin()
+        eventJob = null
         // First-message auth (machines.py:816-848); the token is the CURRENT
         // session JWT read at request time — MachineSocket resolves it (the
         // blank token falls through to tokenFor). Desktop.svelte passes no
@@ -127,7 +133,6 @@ class DesktopViewModel @Inject constructor(
             scheduleRetry(myGeneration)
             return
         }
-        eventJob?.cancel()
         eventJob = viewModelScope.launch {
             socket.events.collect { event ->
                 if (myGeneration != generation) return@collect
@@ -201,7 +206,7 @@ class DesktopViewModel @Inject constructor(
     private fun drawFrame(bytes: ByteArray) {
         when (val frame = DesktopFrames.parse(bytes)) {
             is DesktopFrame.JpegRect -> {
-                canvas.drawJpeg(frame.x, frame.y, frame.w, frame.h, frame.jpeg)
+                canvas.drawJpeg(frame.width, frame.height, frame.x, frame.y, frame.w, frame.h, frame.jpeg)
                 ackFrame()
                 retryDelay = 250
                 _ui.value = _ui.value.copy(phase = Phase.Live, status = null)
@@ -263,12 +268,13 @@ class DesktopViewModel @Inject constructor(
 
     // ── Input (transport-aware) ───────────────────────────────────────────
 
-    /** Pointer state — [buttons] is the DOM bitmask (1 left, 2 middle, 4
-     *  right). The frames transport re-interprets 2/4 (native.py 1=left,
-     *  2=right, 4=middle); touch sends left (1) so both agree. */
+    /** Pointer state — [buttons] is the DOM bitmask (1 left, 2 right, 4
+     *  middle, 8 back, 16 forward), matching NativeDesktop.svelte's frames
+     *  payload. RFB uses a different bit order, so convert only at that
+     *  boundary (noVNC _convertButtonMask). */
     fun sendPointer(x: Int, y: Int, buttons: Int) {
         if (currentTransport == "vnc") {
-            rfb?.sendPointerEvent(x, y, buttons)
+            rfb?.sendPointerEvent(x, y, domButtonsToRfb(buttons))
         } else {
             socket.send("""{"type":"mouse","x":$x,"y":$y,"buttons":$buttons}""")
         }

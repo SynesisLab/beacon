@@ -2,10 +2,12 @@ package dev.beacon.core.network.machine
 
 import dev.beacon.core.data.SessionStore
 import dev.beacon.core.data.sameOrigin
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -40,7 +42,7 @@ import javax.inject.Inject
  * Close codes (machines.py:850-880 + socket.ts:65-118):
  * 4001 auth dead/invalid · 4003 tools disabled · 4004 machine not found ·
  * 1013 tether offline (id prefixed `tether:`). Retry policy is per-consumer
- * (desktop 250→5000 doubling, fatal on 4xxx; terminal 1000→30000 doubling,
+ * (desktop 250→5000 doubling, fatal on 4xxx; terminal 1000→10000 doubling,
  * no retry on 1000/4xxx; chrome 1000·2^(n-1) capped 10000, ≤3 attempts) —
  * this class exposes ONE attempt + the definitive close code.
  *
@@ -75,7 +77,8 @@ sealed interface MachineAuth {
 /** One server frame or connection outcome. Binary frames are the desktop/
  *  browser payloads; text frames are control messages (terminal JSON). */
 sealed interface MachineSocketEvent {
-    /** Auth frame sent + handshake done; the stream is usable now. */
+    /** Transport open. For FirstMessage auth, the auth frame is queued before
+     *  this event so consumer resize/ping frames follow it on the wire. */
     data object Opened : MachineSocketEvent
 
     data class Text(val text: String) : MachineSocketEvent
@@ -112,13 +115,27 @@ class MachineSocket @Inject constructor(
     private val _state = MutableStateFlow<MachineSocketState>(MachineSocketState.Idle)
     val state: StateFlow<MachineSocketState> = _state
 
-    private val _events = MutableSharedFlow<MachineSocketEvent>(extraBufferCapacity = 256)
-    val events: SharedFlow<MachineSocketEvent> = _events
+    private data class GenerationEvent(
+        val generation: Int,
+        val event: MachineSocketEvent,
+    )
+
+    // OkHttp invokes listeners before connect returns and possibly before a
+    // collector starts. A channel retains those events instead of dropping
+    // them like a SharedFlow with no subscribers. Each socket has one owner,
+    // so a single-consumer channel matches the existing lifecycle.
+    private val _events = Channel<GenerationEvent>(Channel.UNLIMITED)
+    val events: Flow<MachineSocketEvent> = _events.receiveAsFlow().mapNotNull { buffered ->
+        // Do not let events queued by a replaced socket leak into a retry's
+        // new collector. The callback guards use this same generation value.
+        buffered.event.takeIf { buffered.generation == generation }
+    }
 
     private var webSocket: WebSocket? = null
 
     /** Bumped on every connect/disconnect so callbacks from a replaced or
      *  closed socket are ignored (OkHttp serializes per socket, not across). */
+    @Volatile
     private var generation = 0
 
     /** Opens [url] — accepts either scheme (MachinesApi.machineSocketUrl
@@ -138,33 +155,36 @@ class MachineSocket @Inject constructor(
                 _state.value = MachineSocketState.Idle
             }
         val effectiveAuth = if (auth is MachineAuth.FirstMessage) auth.copy(token = token.trim()) else auth
-        val request = Request.Builder().url(url.replaceFirst("http", "ws")).build()
+        val request = Request.Builder().url(webSocketUrl(url)).build()
         val ws = client.newWebSocket(request, object : WebSocketListener() {
             // OkHttp 5: onOpen carries the handshake Response (not just the socket).
             override fun onOpen(socket: WebSocket, response: Response) {
                 if (myGeneration != generation) return
-                _state.value = MachineSocketState.Open
-                _events.tryEmit(MachineSocketEvent.Opened)
+                // The auth frame must be the FIRST text frame. In particular a
+                // terminal consumer may send resize/ping as soon as Opened is
+                // observed, so do not publish Opened before this send.
                 if (effectiveAuth is MachineAuth.FirstMessage) {
                     socket.send(buildAuth(effectiveAuth).toString())
                 }
+                _state.value = MachineSocketState.Open
+                emitEvent(myGeneration, MachineSocketEvent.Opened)
             }
 
             override fun onMessage(socket: WebSocket, text: String) {
                 if (myGeneration != generation) return
-                _events.tryEmit(MachineSocketEvent.Text(text))
+                emitEvent(myGeneration, MachineSocketEvent.Text(text))
             }
 
             override fun onMessage(socket: WebSocket, bytes: ByteString) {
                 if (myGeneration != generation) return
-                _events.tryEmit(MachineSocketEvent.Binary(bytes.toByteArray()))
+                emitEvent(myGeneration, MachineSocketEvent.Binary(bytes.toByteArray()))
             }
 
             override fun onFailure(socket: WebSocket, t: Throwable, response: Response?) {
                 if (myGeneration != generation) return
                 Timber.d("machine-socket: failure %s", t.message)
                 _state.value = MachineSocketState.Closed(null, t.message)
-                _events.tryEmit(MachineSocketEvent.TransportFailure(t.message.orEmpty()))
+                emitEvent(myGeneration, MachineSocketEvent.TransportFailure(t.message.orEmpty()))
             }
 
             override fun onClosing(socket: WebSocket, code: Int, reason: String) {
@@ -178,11 +198,24 @@ class MachineSocket @Inject constructor(
             override fun onClosed(socket: WebSocket, code: Int, reason: String) {
                 if (myGeneration != generation) return
                 _state.value = MachineSocketState.Closed(code, reason)
-                _events.tryEmit(MachineSocketEvent.Closed(code, reason))
+                emitEvent(myGeneration, MachineSocketEvent.Closed(code, reason))
             }
         })
         webSocket = ws
         return true
+    }
+
+    private fun emitEvent(myGeneration: Int, event: MachineSocketEvent) {
+        val result = _events.trySend(GenerationEvent(myGeneration, event))
+        check(result.isSuccess) { "Machine socket event channel is closed: $event" }
+    }
+
+    /** Rewrite only the leading HTTP(S) scheme; never alter a path or an
+     *  existing WebSocket scheme. */
+    internal fun webSocketUrl(url: String): String = when {
+        url.startsWith("http://") -> "ws://" + url.substring("http://".length)
+        url.startsWith("https://") -> "wss://" + url.substring("https://".length)
+        else -> url
     }
 
     /** Manual close (screen leaving / ViewModel clearing). 1000 = normal. */
@@ -222,9 +255,17 @@ class MachineSocket @Inject constructor(
      *  the token never rides to a different server). Same rule as
      *  TetherClient.tokenFor. Internal for tests. */
     internal fun tokenFor(url: String): String? {
+        // machineSocketUrl returns ws(s), while SessionStore origins are
+        // http(s). Normalize only for credential lookup; never put the token
+        // in the WebSocket URL or send it cross-origin.
+        val credentialUrl = when {
+            url.startsWith("ws://") -> "http://" + url.substring("ws://".length)
+            url.startsWith("wss://") -> "https://" + url.substring("wss://".length)
+            else -> url
+        }
         val settings = session.settingsSnapshot()
-        if (settings.serverUrl.isNotBlank() && !sameOrigin(settings.serverUrl, url)) return null
-        return session.credentialFor(url)
+        if (settings.serverUrl.isNotBlank() && !sameOrigin(settings.serverUrl, credentialUrl)) return null
+        return session.credentialFor(credentialUrl)
     }
 }
 

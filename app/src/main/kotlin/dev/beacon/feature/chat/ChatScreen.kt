@@ -725,6 +725,7 @@ fun ChatScreen(
                                 else messages[index].id
                         },
                         onPrompt = actions.onPrompt,
+                        onSendPrompt = actions.onSendPrompt,
                         onSetBranch = actions.onSetBranch,
                         onDockCard = onDockCard,
                         onOpenChat = actions.onOpenChat,
@@ -1334,6 +1335,7 @@ private fun MessageBubble(
     footerForced: Boolean = false,
     onToggleFooter: () -> Unit = {},
     onPrompt: (String) -> Unit = {},
+    onSendPrompt: (String) -> Unit = {},
     /** Branch stepper / the version-tree fork (§4). */
     onSetBranch: (holderId: String, index: Int) -> Unit = { _, _ -> },
     /** v4 §2.4: ⤢ on a card docks it into the companion pane (book ≥840dp). */
@@ -1368,6 +1370,7 @@ private fun MessageBubble(
                 onShare = onShare,
                 onEdit = onEdit,
                 onPrompt = onPrompt,
+                onSendPrompt = onSendPrompt,
                 onSetBranch = onSetBranch,
                 onDockCard = onDockCard,
                 onOpenChat = onOpenChat,
@@ -1392,6 +1395,7 @@ private fun MessageBubble(
                 onShare = onShare,
                 onEdit = onEdit,
                 onPrompt = onPrompt,
+                onSendPrompt = onSendPrompt,
                 onSetBranch = onSetBranch,
                 onDockCard = onDockCard,
                 onOpenChat = onOpenChat,
@@ -1421,6 +1425,7 @@ private fun MessageBody(
     footerForced: Boolean = false,
     onToggleFooter: () -> Unit = {},
     onPrompt: (String) -> Unit = {},
+    onSendPrompt: (String) -> Unit = {},
     onSetBranch: (holderId: String, index: Int) -> Unit,
     onDockCard: ((dev.beacon.core.render.ChatPart.HtmlCard) -> Unit)? = null,
     /** B1: internal-message "Open thread" navigation. */
@@ -1482,6 +1487,7 @@ private fun MessageBody(
                         instanceUrl = instanceUrl,
                         iframeCsp = iframeCsp,
                         onPrompt = onPrompt,
+                        onSendPrompt = onSendPrompt,
                         onDockCard = onDockCard,
                     )
                 }

@@ -99,8 +99,10 @@ object DesktopFrames {
             // RangeError → caught → h264=false; mirror as Invalid.
             if (packet.size < 14) return DesktopFrame.Invalid("Invalid screen update")
             val configLength = u16(packet, 12)
-            val config = packet.copyOfRange(14, 14 + configLength)
-            val data = packet.copyOfRange(14 + configLength, packet.size)
+            val configEnd = 14 + configLength
+            if (configEnd > packet.size) return DesktopFrame.Invalid("Invalid screen update")
+            val config = packet.copyOfRange(14, configEnd)
+            val data = packet.copyOfRange(configEnd, packet.size)
             return DesktopFrame.H264Full(width, height, config, data)
         }
         // JPEG rect — payload at offset 12 (FrameCanvas.svelte:87-89).

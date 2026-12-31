@@ -31,8 +31,12 @@ data class FoldedMessage(
     val statusDone: Boolean = true,
     val sourceCount: Int = 0,
     val followUps: List<String> = emptyList(),
-    /** message.embeds — inline HTML tool documents (middleware.py:752-840). */
-    val embeds: List<String> = emptyList(),
+    /**
+     * message.embeds — legacy HTML strings and raw JSON embed objects. Keeping
+     * the input as `Any` lets existing string-only callers remain source
+     * compatible while the parser can pass lossless `JsonElement` values.
+     */
+    val embeds: List<Any> = emptyList(),
     /** The message's `files` array (B14): generated image/video entries + file
      *  entries. Parsed into [ChatPart.GeneratedImage]/[ChatPart.GeneratedVideo]/
      *  [ChatPart.File] by [build] (web parity ResponseMessage.svelte:810-824). */
@@ -73,18 +77,8 @@ object PartBuilder {
             }
         }
 
-        m.embeds.forEach { html ->
-            add(
-                ChatPart.HtmlCard(
-                    id = "embed-" + html.hashCode().toUInt().toString(16),
-                    html = html,
-                    kind = CardKind.Embed,
-                    title = null,
-                    // Tool-provided embeds are server-provenanced (§11) → MEDIA floor.
-                    sandboxLevel = SandboxLevel.MEDIA,
-                    minHeightDp = 160,
-                ),
-            )
+        m.embeds.forEach { raw ->
+            embedPart(raw)?.let { add(it) }
         }
 
         // B14: the message's `files` array renders inline (web parity
@@ -170,20 +164,9 @@ object PartBuilder {
                     val text = (item["content"] as? JsonArray).outputText()
                     // message.embeds (middleware.py:3310): inline UI docs when
                     // the server rows embeds onto the message item itself.
-                    (item["embeds"] as? JsonArray)
-                        ?.mapNotNull { part -> (part as? JsonPrimitive)?.takeIf { it.isString }?.content }
-                        ?.forEach { embedHtml ->
-                            add(
-                                ChatPart.HtmlCard(
-                                    id = "embed-" + embedHtml.hashCode().toUInt().toString(16),
-                                    html = embedHtml,
-                                    kind = CardKind.Embed,
-                                    title = null,
-                                    sandboxLevel = SandboxLevel.MEDIA,
-                                    minHeightDp = 160,
-                                ),
-                            )
-                        }
+                    (item["embeds"] as? JsonArray)?.forEach { raw ->
+                        embedPart(raw)?.let { add(it) }
+                    }
                     // Blank until the first delta; the streaming caret covers the gap.
                     if (text.isNotBlank() || item.statusInProgress()) {
                         add(ChatPart.Markdown(text, streaming = item.statusInProgress()))
@@ -245,21 +228,9 @@ object PartBuilder {
                     // documents on the function_call_output item as a SIBLING
                     // of `output` — middleware.py:745-752 → the responses
                     // pipeline rows them through (middleware.py:5844-5850).
-                    (item["embeds"] as? JsonArray)
-                        ?.mapNotNull { part -> (part as? JsonPrimitive)?.takeIf { it.isString }?.content }
-                        ?.forEach { embedHtml ->
-                            add(
-                                ChatPart.HtmlCard(
-                                    id = "embed-" + embedHtml.hashCode().toUInt().toString(16),
-                                    html = embedHtml,
-                                    kind = CardKind.Embed,
-                                    title = null,
-                                    // Server-provenanced (tool-emitted, §11) → MEDIA floor.
-                                    sandboxLevel = SandboxLevel.MEDIA,
-                                    minHeightDp = 160,
-                                ),
-                            )
-                        }
+                    (item["embeds"] as? JsonArray)?.forEach { raw ->
+                        embedPart(raw)?.let { add(it) }
+                    }
                     val callId = (item["call_id"] as? JsonPrimitive)?.content
                     // OpenAI content-parts wrapper: [{type:'input_text',text:"…"}]
                     // → the joined text (seen on-device; DisplayFile handles the

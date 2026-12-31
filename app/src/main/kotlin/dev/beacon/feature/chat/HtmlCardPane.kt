@@ -96,6 +96,8 @@ fun HtmlCardPane(
      *  (CSS zoom on the root, floor 0.4) instead of overflowing horizontally —
      *  the pane's width becomes the layout width, not a scroll suggestion. */
     shrinkToFit: Boolean = false,
+    /** Structured MCP app host bridge; ordinary HTML cards leave this null. */
+    mcpBridge: McpAppBridge? = null,
 ) {
     val dark = LocalBeaconDark.current
     var heightDp by remember(card.id) { mutableStateOf(card.minHeightDp.dp) }
@@ -193,6 +195,7 @@ fun HtmlCardPane(
                             card.kind == dev.beacon.core.render.CardKind.Visualization
                         ) onPrompt else null,
                         shrinkToFit = shrinkToFit,
+                        mcpBridge = mcpBridge,
                     )
                 }
             }
@@ -243,6 +246,7 @@ fun HtmlCardPane(
                             onHeight = { px -> sheetHeight = px.dp.coerceAtMost(sheetCap) },
                             onWide = { },
                             onPrompt = null,
+                            mcpBridge = mcpBridge,
                         )
                     }
                 }
@@ -488,6 +492,7 @@ private fun CardWebView(
     onWide: (Int) -> Unit = {},
     onPrompt: ((String) -> Unit)? = null,
     shrinkToFit: Boolean = false,
+    mcpBridge: McpAppBridge? = null,
 ) {
     // Display-density key: a WebView bakes the density of the display it was
     // created on (its scale never hot-swaps) — an unfold from cover to the
@@ -504,6 +509,7 @@ private fun CardWebView(
             onWide = onWide,
             onPrompt = onPrompt,
             shrinkToFit = shrinkToFit,
+            mcpBridge = mcpBridge,
         )
     }
 }
@@ -519,6 +525,7 @@ private fun CardWebViewImpl(
     onWide: (Int) -> Unit,
     onPrompt: ((String) -> Unit)?,
     shrinkToFit: Boolean = false,
+    mcpBridge: McpAppBridge? = null,
 ) {
     val context = LocalContext.current
     val webView = remember {
@@ -556,10 +563,28 @@ private fun CardWebViewImpl(
         runCatching { WebView.setWebContentsDebuggingEnabled(true) }
     }
 
-    DisposableEffect(document.fullBridge, sandboxLevel) {
+    DisposableEffect(document.fullBridge, sandboxLevel, mcpBridge) {
+        val hostSink: (String) -> Unit = { raw ->
+            webView.post {
+                runCatching {
+                    // JsonPrimitive(String).toString() is a safely quoted JS string
+                    // literal; the resource HTML is never interpolated here.
+                    val quoted = kotlinx.serialization.json.JsonPrimitive(raw).toString()
+                    webView.evaluateJavascript(
+                        "window.__beaconMcpHostReceive&&window.__beaconMcpHostReceive($quoted)",
+                    ) {}
+                }
+            }
+        }
+        val heightSink = onHeight
+        mcpBridge?.hostMessageSink = hostSink
+        mcpBridge?.heightSink = heightSink
         // §7.2: ONE bridge NAME, methods by document class — full (height/copy/
         // link) for Beacon-built docs; height-only for model/server documents.
         // Named public classes: the JS bridge requires public methods.
+        if (mcpBridge != null) {
+            webView.addJavascriptInterface(mcpBridge, "BeaconMcpApp")
+        }
         webView.addJavascriptInterface(
             if (document.fullBridge) {
                 FullCardBridge(
@@ -582,22 +607,37 @@ private fun CardWebViewImpl(
         }
         webView.webViewClient = EmbedWebViewClient(client, instanceUrl, onHeight, onWide, shrinkToFit)
         onDispose {
+            // Bridge lifetime belongs to McpAppCard, outside the density key.
+            // A density change may replace this WebView without closing the app.
             // The close-crash fix (0.3.2 report): destroy() on a WebView still
             // attached to a window (mid sheet-exit animation / interop declaim)
             // crashes in WebViewChromium on the next frame. Detach FIRST, then
             // tear down; every call guarded — a destroyed-WebView callback race
-            // must never take the app down.
-            runCatching {
-                var claimParent: android.view.ViewParent? = webView.parent
-                while (claimParent != null) {
-                    claimParent.requestDisallowInterceptTouchEvent(false)
-                    claimParent = claimParent.parent
+            // must never take the app down. MCP apps get a short grace period
+            // for their ui/resource-teardown acknowledgement.
+            val destroy = {
+                runCatching {
+                    var claimParent: android.view.ViewParent? = webView.parent
+                    while (claimParent != null) {
+                        claimParent.requestDisallowInterceptTouchEvent(false)
+                        claimParent = claimParent.parent
+                    }
+                    (webView.parent as? android.view.ViewGroup)?.removeView(webView)
+                    webView.webChromeClient = android.webkit.WebChromeClient()
+                    webView.webViewClient = android.webkit.WebViewClient()
+                    webView.stopLoading()
+                    webView.destroy()
+                    // Identity checks prevent an old density-keyed WebView from
+                    // clearing the replacement WebView's sinks.
+                    if (mcpBridge?.hostMessageSink === hostSink) mcpBridge.hostMessageSink = null
+                    if (mcpBridge?.heightSink === heightSink) mcpBridge.heightSink = null
                 }
-                (webView.parent as? android.view.ViewGroup)?.removeView(webView)
-                webView.webChromeClient = android.webkit.WebChromeClient() // drop pending popups
-                webView.webViewClient = android.webkit.WebViewClient()
-                webView.stopLoading()
-                webView.destroy()
+                Unit
+            }
+            if (mcpBridge != null) {
+                if (!webView.postDelayed({ destroy() }, 1100L)) destroy()
+            } else {
+                destroy()
             }
         }
     }

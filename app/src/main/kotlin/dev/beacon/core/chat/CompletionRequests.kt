@@ -1,9 +1,14 @@
 package dev.beacon.core.chat
 
+import dev.beacon.core.api.dto.ProcessUrlResponse
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /**
  * POST /api/chat/completions request body — M1 field set, verified in
@@ -60,10 +65,57 @@ data class CompletionRequest(
 /** File attachments ride the request's `files` (verified: Chat.svelte's body w/ {id, type:'file', name}). */
 @Serializable
 data class FileAttachment(
-    val id: String,
+    /** Null for raw text/web attachments; uploaded files carry their server id. */
+    val id: String? = null,
     val type: String = "file",
     val name: String,
-)
+    val url: String? = null,
+    val content_type: String? = null,
+    val collection_name: String? = null,
+    val context: String? = null,
+    val size: Long? = null,
+    /** Open WebUI's nested file payload. Raw text uses `{data:{content},meta}`;
+     * uploaded image/file attachments carry the uploaded file model instead. */
+    val file: JsonObject? = null,
+) {
+    companion object {
+        /** Convert the verified process/url response to the file-item shape the
+         * completion endpoint consumes (Chat.svelte:2588-2652). */
+        fun fromProcessUrl(sourceUrl: String, response: ProcessUrlResponse): FileAttachment {
+            val kind = when (response.type) {
+                "image" -> "image"
+                "file" -> "file"
+                else -> "text"
+            }
+            val uploaded = response.file
+            val meta = uploaded?.get("meta") as? JsonObject
+            val id = (uploaded?.get("id") as? JsonPrimitive)?.content
+            val file = uploaded ?: buildJsonObject {
+                put("data", buildJsonObject {
+                    put("content", response.content.orEmpty())
+                })
+                put("meta", buildJsonObject {
+                    put("name", response.name ?: sourceUrl)
+                    put("source", response.url ?: sourceUrl)
+                })
+            }
+            val collection = response.collection_name
+                ?: (meta?.get("collection_name") as? JsonPrimitive)?.content
+                ?: (uploaded?.get("collection_name") as? JsonPrimitive)?.content
+            return FileAttachment(
+                id = if (kind == "text") null else id,
+                type = kind,
+                name = response.name ?: sourceUrl,
+                url = if (kind == "text") response.url ?: sourceUrl else id ?: response.url ?: sourceUrl,
+                content_type = (meta?.get("content_type") as? JsonPrimitive)?.content,
+                collection_name = collection,
+                context = "full",
+                size = (meta?.get("size") as? JsonPrimitive)?.content?.toLongOrNull(),
+                file = file,
+            )
+        }
+    }
+}
 
 @Serializable
 data class ProjectionMessage(

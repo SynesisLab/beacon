@@ -36,7 +36,7 @@ jobs:
 
       - name: test report
         if: always()
-        uses: mikepenx/action-junit-report@v4
+        uses: mikepenz/action-junit-report@v4
         with:
           report_paths: app/build/test-results/testDebugUnitTest/TEST-*.xml
 

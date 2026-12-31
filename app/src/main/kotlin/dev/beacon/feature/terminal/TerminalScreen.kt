@@ -70,6 +70,7 @@ data class TerminalUi(
     val entries: List<MachineFileEntry> = emptyList(),
     val previewTitle: String? = null,
     val previewText: String? = null,
+    val terminalSupported: Boolean? = null,
     val dialog: String = "", // none | newfolder | rename
     val renameFor: MachineFileEntry? = null,
 )
@@ -115,6 +116,10 @@ class TerminalViewModel @Inject constructor(
             v.ifBlank { "/" }
         }
         _ui.value = _ui.value.copy(busy = true, error = null)
+        launch {
+            val flags = runCatching { api.machineFeatures(serverId) }.getOrNull()
+            _ui.value = _ui.value.copy(terminalSupported = flags?.terminalSupported)
+        }
         try {
             _ui.value = _ui.value.copy(
                 busy = false,

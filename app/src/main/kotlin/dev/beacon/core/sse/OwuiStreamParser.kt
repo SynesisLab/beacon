@@ -66,8 +66,18 @@ sealed interface StreamEvent {
      */
     data class ChatListDiscovered(val chatId: String, val folderId: String?) : StreamEvent
 
-    /** message.embeds — raw inline HTML tool-embed documents (middleware.py:730-840). */
-    data class Embeds(val htmlList: List<String>) : StreamEvent
+    /**
+     * message.embeds — raw JSON embeds plus the legacy string-only view.
+     * `embeds`/`items` retain objects; `htmlList` remains available to existing
+     * string-only consumers and contains only actual string embeds.
+     */
+    data class Embeds(
+        val htmlList: List<String> = emptyList(),
+        val embeds: List<JsonElement> = htmlList.map { JsonPrimitive(it) },
+    ) : StreamEvent {
+        val items: List<JsonElement> get() = embeds
+        val rawEmbeds: List<JsonElement> get() = embeds
+    }
 
     /** choices[].finish_reason — distinguishes a natural stop from a client abort (§6.3). */
     data class FinishReason(val value: String) : StreamEvent
@@ -186,9 +196,15 @@ class OwuiStreamParser(
                 return if (title != null) listOf(StreamEvent.TitleUpdate(title)) else emptyList()
             }
             "chat:message:embeds", "embeds" -> {
-                // message.embeds: array of raw HTML / URL strings (ResponseMessage.svelte:755)
-                val list = ((obj["data"] as? JsonObject)?.get("embeds") as? JsonArray)?.stringList().orEmpty()
-                return if (list.isNotEmpty()) listOf(StreamEvent.Embeds(list)) else emptyList()
+                // An empty array is a real update: it clears cards from an
+                // earlier embed event. Only absent/non-array payloads are ignored.
+                val data = obj["data"]
+                val raw = when (data) {
+                    is JsonArray -> data
+                    is JsonObject -> data["embeds"]
+                    else -> null
+                }
+                return embedsEvent(raw)?.let { listOf(it) }.orEmpty()
             }
             "chat:list" -> {
                 val body = obj["data"] as? JsonObject
@@ -276,6 +292,7 @@ class OwuiStreamParser(
                         ?: body["thinking"]
                     )?.primitiveOrNull()?.content
                 if (!reasoning.isNullOrEmpty()) events.add(StreamEvent.Reasoning(reasoning))
+                embedsEvent(body["embeds"])?.let { events.add(it) }
                 body["usage"]?.takeIf { it !is JsonNull }?.let {
                     events.add(StreamEvent.UsageUpdate(it, null))
                 }
@@ -314,6 +331,9 @@ class OwuiStreamParser(
      */
     private fun foldResponsesEvent(type: String, obj: JsonObject): List<StreamEvent> {
         val itemId = itemId(obj)
+        // Envelope-level embeds are message state. Item-level embeds stay in
+        // output snapshots so PartBuilder can place them beside their tool call.
+        val envelopeEmbeds = embedsEvent(obj["embeds"])
 
         // Structural: the round's items added/replaced in place.
         if (type == "response.output_item.added" || type == "response.output_item.done") {
@@ -324,7 +344,7 @@ class OwuiStreamParser(
                 if (slot >= responseOutput.size) responseOutput.add(item)
                 else responseOutput[slot] = item
             }
-            return listOf(StreamEvent.OutputSnapshot(responseOutput.toList()))
+            return listOfNotNull(StreamEvent.OutputSnapshot(responseOutput.toList()), envelopeEmbeds)
         }
 
         if (type.endsWith(".delta") || type.endsWith(".done")) {
@@ -354,7 +374,7 @@ class OwuiStreamParser(
             }
             stampReasoningTiming(responseOutput)
             // Every mutation = a fresh snapshot: one truth list, the live paint.
-            return listOf(StreamEvent.OutputSnapshot(responseOutput.toList()))
+            return listOfNotNull(StreamEvent.OutputSnapshot(responseOutput.toList()), envelopeEmbeds)
         }
 
         if (type == "response.completed" || type == "response.failed" || type == "response.incomplete") {
@@ -366,6 +386,8 @@ class OwuiStreamParser(
                 responseOutput.addAll(merged)
                 events.add(StreamEvent.OutputSnapshot(merged))
             }
+            embedsEvent(response?.get("embeds"))?.let { events.add(it) }
+            envelopeEmbeds?.let { events.add(it) }
             (response?.get("usage"))?.takeIf { it !is JsonNull }?.let {
                 events.add(StreamEvent.UsageUpdate(it, null))
             }
@@ -373,7 +395,7 @@ class OwuiStreamParser(
             return events
         }
 
-        return listOf(StreamEvent.Deferred(type, obj))
+        return listOfNotNull(StreamEvent.Deferred(type, obj), envelopeEmbeds)
     }
 
     /** The event family names its item type ("output_text" ⇒ message). */
@@ -545,7 +567,10 @@ class OwuiStreamParser(
             if (!reasoning.isNullOrEmpty()) {
                 events.add(StreamEvent.Reasoning(reasoning))
             }
+            embedsEvent(body["embeds"])?.let { events.add(it) }
         }
+
+        embedsEvent(obj["embeds"])?.let { events.add(it) }
 
         // Top-level output snapshot is authoritative even when empty (§17)
         (obj["output"] as? JsonArray)?.let { out ->
@@ -576,6 +601,17 @@ class OwuiStreamParser(
         }
 
         return events
+    }
+
+    private fun embedsEvent(raw: JsonElement?): StreamEvent.Embeds? {
+        val array = raw as? JsonArray ?: return null
+        val elements = array.toList()
+        return StreamEvent.Embeds(
+            htmlList = elements.mapNotNull { element ->
+                (element as? JsonPrimitive)?.takeIf { it.isString }?.content
+            },
+            embeds = elements,
+        )
     }
 
     private fun JsonElement?.primitiveOrNull() = this as? JsonPrimitive

@@ -38,9 +38,9 @@ import javax.inject.Singleton
  *   `{chat_id, message_id, data:{type,…}}` envelopes (socket/main.py:1626-1673).
  * - Heartbeat: `@sio.on('heartbeat')` (socket/main.py:723); ping every 30s.
  * - Blocking `sio.call` requests aimed at THIS session (execute /
- *   execute:python / request:terminal / request:elicitation) must be answered
- *   or a server-side tool waits forever; unsupported calls get a refusal; full
- *   confirmation dialogs are a later slice.
+ *   execute:python / request:terminal) must be answered or a server-side tool
+ *   waits forever; unsupported calls get a refusal. Interactive confirmation
+ *   and elicitation calls keep their ack for the native dialog family.
  */
 sealed interface SocketHealth {
     data object Idle : SocketHealth
@@ -75,6 +75,29 @@ data class SocketEnvelope(
     fun cancelReply(): Boolean = reply(buildJsonObject {
         put("status", "cancelled")
     })
+
+    /** Resolve non-ask_user host calls (confirmation/input/elicitation).
+     *  Socket.IO acknowledgements are positional JSON values, not always objects. */
+    fun replyJson(value: JsonElement): Boolean {
+        val fn = ack ?: return false
+        return runCatching {
+            when (value) {
+                is JsonObject -> fn.call(orgJson(value))
+                is JsonArray -> fn.call(jsonElementToOrg(value))
+                is JsonPrimitive -> if (value.isString) {
+                    fn.call(value.content)
+                } else {
+                    fn.call(jsonElementToOrg(value))
+                }
+                JsonNull -> fn.call(org.json.JSONObject.NULL)
+                else -> fn.call(value.toString())
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    fun replyBoolean(value: Boolean): Boolean = replyJson(JsonPrimitive(value))
+    fun replyString(value: String): Boolean = replyJson(JsonPrimitive(value))
 
     private fun orgJson(any: Any?): org.json.JSONObject {
         val obj = org.json.JSONObject()
@@ -428,7 +451,6 @@ class OwuiSocket @Inject constructor(
             ),
             "request:terminal" to emptyMap<String, Any?>(),
             "request:terminal:state" to mapOf("connected" to false),
-            "request:elicitation" to mapOf("action" to "cancel"),
             "execute:tool" to mapOf("error" to "Beacon does not support direct tool execution."),
             "voice:play_animation" to mapOf("status" to "unavailable"),
         )

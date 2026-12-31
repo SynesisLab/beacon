@@ -5,10 +5,21 @@ import dev.beacon.core.data.ServerSettings
 import dev.beacon.core.data.SessionStore
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonPrimitive
+import okhttp3.OkHttpClient
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -70,6 +81,94 @@ class MachineSocketTest {
         assertFalse(auth.containsKey("process_info"))
     }
 
+    @Test
+    fun events_emitted_during_connect_are_buffered_until_collection() = runTest {
+        val client = mockk<OkHttpClient>()
+        val webSocket = mockk<WebSocket>(relaxed = true)
+        every { client.newWebSocket(any(), any()) } answers {
+            val listener = secondArg<WebSocketListener>()
+            listener.onOpen(webSocket, mockk<Response>())
+            listener.onMessage(webSocket, "text-before-subscribe")
+            listener.onMessage(
+                webSocket,
+                ByteString.of(*"binary-before-subscribe".encodeToByteArray()),
+            )
+            webSocket
+        }
+        val machineSocket = MachineSocket(client, mockk(relaxed = true))
+
+        assertTrue(
+            machineSocket.connect(
+                "https://host/socket",
+                MachineAuth.FirstMessage(token = "jwt"),
+            ),
+        )
+
+        val received = withTimeout(1_000) {
+            machineSocket.events.take(3).toList()
+        }
+        assertEquals(MachineSocketEvent.Opened, received[0])
+        assertEquals(MachineSocketEvent.Text("text-before-subscribe"), received[1])
+        val binary = received[2] as MachineSocketEvent.Binary
+        assertTrue(binary.bytes.contentEquals("binary-before-subscribe".encodeToByteArray()))
+    }
+
+    @Test
+    fun auth_frame_is_queued_before_opened_consumer_messages() = runTest {
+        val client = mockk<OkHttpClient>()
+        val webSocket = mockk<WebSocket>(relaxed = true)
+        val sent = mutableListOf<String>()
+        every { webSocket.send(any<String>()) } answers {
+            sent += firstArg<String>()
+            true
+        }
+        lateinit var listener: WebSocketListener
+        every { client.newWebSocket(any(), any()) } answers {
+            listener = secondArg()
+            webSocket
+        }
+        val machineSocket = MachineSocket(client, mockk(relaxed = true))
+        assertTrue(
+            machineSocket.connect(
+                "https://host/socket",
+                MachineAuth.FirstMessage(token = "jwt"),
+            ),
+        )
+
+        val collector = launch {
+            machineSocket.events.take(1).toList()
+            machineSocket.send("resize")
+        }
+        listener.onOpen(webSocket, mockk())
+        withTimeout(1_000) { collector.join() }
+
+        assertEquals(2, sent.size)
+        assertTrue(sent[0].contains("\"type\":\"auth\""))
+        assertEquals("resize", sent[1])
+    }
+
+    @Test
+    fun web_socket_url_rewrites_only_a_leading_http_scheme() {
+        val machineSocket = socket()
+
+        assertEquals(
+            "ws://host/path/http://unchanged",
+            machineSocket.webSocketUrl("http://host/path/http://unchanged"),
+        )
+        assertEquals(
+            "wss://host/path/https://unchanged",
+            machineSocket.webSocketUrl("https://host/path/https://unchanged"),
+        )
+        assertEquals(
+            "ws://host/path/http://unchanged",
+            machineSocket.webSocketUrl("ws://host/path/http://unchanged"),
+        )
+        assertEquals(
+            "wss://host/path/https://unchanged",
+            machineSocket.webSocketUrl("wss://host/path/https://unchanged"),
+        )
+    }
+
     // ---- token gating (SessionStore contract — same rule as TetherClient) ---
 
     @Test
@@ -97,5 +196,23 @@ class MachineSocketTest {
             ServerSettings(serverUrl = "", authMethod = AuthMethod.Password)
         every { session.credentialFor("https://host") } returns "jwt"
         assertEquals("jwt", socket(session).tokenFor("https://host"))
+    }
+
+    @Test
+    fun token_for_secure_websocket_uses_the_https_credential_origin() {
+        val session = mockk<SessionStore>()
+        every { session.settingsSnapshot() } returns
+            ServerSettings(serverUrl = "https://host", authMethod = AuthMethod.Password)
+        every { session.credentialFor("https://host/api/v1/machines/m/api/terminals/s") } returns "jwt"
+        assertEquals("jwt", socket(session).tokenFor("wss://host/api/v1/machines/m/api/terminals/s"))
+    }
+
+    @Test
+    fun token_for_cross_origin_websocket_is_still_null() {
+        val session = mockk<SessionStore>()
+        every { session.settingsSnapshot() } returns
+            ServerSettings(serverUrl = "https://host", authMethod = AuthMethod.Password)
+        every { session.credentialFor("https://other") } returns "other-jwt"
+        assertNull(socket(session).tokenFor("wss://other/api/v1/machines/m/api/terminals/s"))
     }
 }

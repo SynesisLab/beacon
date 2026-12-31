@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Monitor
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -79,6 +80,7 @@ data class FilesUi(
      *  browser entries show only when the flag is === true. null = probing. */
     val desktopSupported: Boolean? = null,
     val browserSupported: Boolean? = null,
+    val terminalSupported: Boolean? = null,
 )
 
 @HiltViewModel
@@ -139,6 +141,7 @@ class FilesViewModel @Inject constructor(
             _ui.value = _ui.value.copy(
                 desktopSupported = flags?.desktopSupported,
                 browserSupported = flags?.browserSupported,
+                terminalSupported = flags?.terminalSupported,
             )
         }
         try {
@@ -213,6 +216,7 @@ fun FilesScreen(
     vm: FilesViewModel,
     onOpenInstanceFile: (fileId: String, name: String, mime: String) -> Unit,
     onOpenTerminalFile: (serverId: String, path: String, name: String) -> Unit,
+    onOpenShell: (serverId: String) -> Unit,
     onOpenDesktop: (serverId: String) -> Unit,
     onOpenBrowser: (serverId: String) -> Unit,
     onPickUpload: () -> Unit,
@@ -264,6 +268,7 @@ fun FilesScreen(
                         ui.serverId?.let { vm.downloadTerminal(it, path, entry.name) }
                     },
                     onCopyPath = { entry -> clipboard.setText(AnnotatedString((ui.cwd.trimEnd('/') + "/" + entry.name))) },
+                    onOpenShell = onOpenShell,
                     onOpenDesktop = onOpenDesktop,
                     onOpenBrowser = onOpenBrowser,
                 )
@@ -334,6 +339,7 @@ private fun TerminalBody(
     onOpen: (MachineFileEntry) -> Unit,
     onSave: (MachineFileEntry) -> Unit,
     onCopyPath: (MachineFileEntry) -> Unit,
+    onOpenShell: (String) -> Unit,
     onOpenDesktop: (String) -> Unit,
     onOpenBrowser: (String) -> Unit,
 ) {
@@ -359,6 +365,13 @@ private fun TerminalBody(
         }
         IconButton(onClick = onRefresh, modifier = Modifier.size(28.dp)) {
             Icon(Icons.Filled.Refresh, "Refresh", modifier = Modifier.size(16.dp))
+        }
+        if (ui.terminalSupported == true) {
+            ui.serverId?.let { id ->
+                IconButton(onClick = { onOpenShell(id) }, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Filled.Terminal, "Shell", modifier = Modifier.size(16.dp))
+                }
+            }
         }
         if (ui.desktopSupported == true) {
             ui.serverId?.let { id ->

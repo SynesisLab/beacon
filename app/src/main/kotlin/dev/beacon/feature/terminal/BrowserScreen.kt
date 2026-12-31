@@ -36,11 +36,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -75,12 +78,18 @@ fun BrowserScreen(
     val canvasFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val density = LocalDensity.current
-    var urlInput by remember { mutableStateOf("") }
+    var urlInput by remember(machineId) { mutableStateOf("") }
+    var addressFocused by remember(machineId) { mutableStateOf(false) }
+    var addressDirty by remember(machineId) { mutableStateOf(false) }
     LaunchedEffect(machineId) { vm.bind(machineId) }
     LaunchedEffect(Unit) { runCatching { canvasFocus.requestFocus() } }
     // Sync the address bar with the page URL unless the user is editing it
-    // (Browser.svelte:431 `document.activeElement !== addressInput`).
-    LaunchedEffect(ui.url) { if (urlInput != ui.url) urlInput = ui.url }
+    // (Browser.svelte:431 `document.activeElement !== addressInput`). A state
+    // message must not replace a focused or dirty draft.
+    LaunchedEffect(ui.url, addressFocused, addressDirty) {
+        val synced = addressBarSyncValue(urlInput, ui.url, addressFocused, addressDirty)
+        if (urlInput != synced) urlInput = synced
+    }
 
     Scaffold(
         topBar = {
@@ -132,8 +141,16 @@ fun BrowserScreen(
                 }
                 OutlinedTextField(
                     value = urlInput,
-                    onValueChange = { urlInput = it },
-                    modifier = Modifier.weight(1f),
+                    onValueChange = {
+                        urlInput = it
+                        addressDirty = true
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .onFocusChanged { focus ->
+                            addressFocused = focus.isFocused
+                            if (!focus.isFocused) addressDirty = false
+                        },
                     placeholder = { Text("https://example.com", maxLines = 1) },
                     singleLine = true,
                     textStyle = TextStyle(fontSize = MaterialTheme.typography.bodyMedium.fontSize),
@@ -144,6 +161,7 @@ fun BrowserScreen(
                     keyboardActions = androidx.compose.foundation.text.KeyboardActions(
                         onGo = {
                             vm.navigate(urlInput)
+                            addressDirty = false
                             keyboard?.hide()
                             runCatching { canvasFocus.requestFocus() }
                         },
@@ -177,7 +195,9 @@ fun BrowserScreen(
             ) {
                 BrowserCanvasView(
                     canvas = vm.canvas,
-                    onPointerEvent = vm::sendMouse,
+                    onPointerEvent = { event ->
+                        vm.sendMouse(event.name, event.x, event.y, event.buttons, event.button)
+                    },
                     onSize = { wPx, hPx ->
                         // dp = CSS px (the web's viewport units).
                         val wDp = with(density) { wPx.toDp() }.value.toInt()
@@ -220,32 +240,23 @@ private fun handleKey(vm: BrowserViewModel, event: KeyEvent): Boolean {
     ) return false
     val down = native.action == android.view.KeyEvent.ACTION_DOWN
     val modifiers = modifiersOf(native.metaState)
-    val key = DesktopKeys.map(native.keyCode)
-    if (key != null) {
+    val mapped = BrowserKeys.fromAndroid(native.keyCode, native.unicodeChar, modifiers, down)
+    if (mapped != null) {
+        // Paste belongs to the remote editor; do not turn it into a second
+        // text/key event on the machine socket.
+        if (mapped.suppress) return true
+        val desktopKey = DesktopKeys.map(native.keyCode)
         vm.sendKey(
             BrowserViewModel.KeyInput(
-                domCode = key.domCode,
-                keysym = key.keysym,
+                domCode = mapped.code,
+                keysym = desktopKey?.keysym ?: 0,
                 unicodeChar = native.unicodeChar,
-                windowsVK = native.keyCode,
+                windowsVK = mapped.windowsVK,
                 modifiers = modifiers,
                 down = down,
-            ),
-        )
-        return true
-    }
-    // Soft-keyboard fallback: the IME may deliver a character without a
-    // mappable keyCode.
-    if (native.unicodeChar != 0) {
-        val c = native.unicodeChar.toChar()
-        vm.sendKey(
-            BrowserViewModel.KeyInput(
-                domCode = DesktopKeys.domCodeForChar(c),
-                keysym = 0,
-                unicodeChar = native.unicodeChar,
-                windowsVK = native.keyCode,
-                modifiers = modifiers,
-                down = down,
+                key = mapped.key,
+                text = mapped.text,
+                commands = mapped.commands,
             ),
         )
         return true
@@ -262,11 +273,11 @@ private fun modifiersOf(metaState: Int): Int =
         (if (metaState and android.view.KeyEvent.META_SHIFT_ON != 0) 8 else 0)
 
 /** The scaled browser picture + touch→mouse input. Press/release transitions
- *  become DOM mouse events (mousePressed / mouseReleased). */
+ *  and movement become the same DOM mouse events as ChromeBrowser.svelte. */
 @Composable
 private fun BrowserCanvasView(
     canvas: DesktopCanvas,
-    onPointerEvent: (String, Int, Int) -> Unit,
+    onPointerEvent: (PointerEventData) -> Unit,
     onSize: (Int, Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -293,18 +304,29 @@ private fun BrowserCanvasView(
             }
             .pointerInput(scale, left, top) {
                 awaitPointerEventScope {
-                    var wasPressed = false
+                    val tracker = PointerTracker()
                     while (true) {
                         val event = awaitPointerEvent()
-                        val change = event.changes.first()
+                        val change = event.changes.firstOrNull() ?: continue
                         if (scale <= 0f || bw == 0 || bh == 0) continue
                         val dx = (((change.position.x - left) / scale).toInt()).coerceIn(0, bw - 1)
                         val dy = (((change.position.y - top) / scale).toInt()).coerceIn(0, bh - 1)
-                        // Touch = left button; press/release transitions become
-                        // DOM mouse events (ChromeBrowser.svelte:323-326).
-                        if (change.pressed && !wasPressed) onPointerEvent("mousePressed", dx, dy)
-                        else if (!change.pressed && wasPressed) onPointerEvent("mouseReleased", dx, dy)
-                        wasPressed = change.pressed
+                        val touch = change.type == PointerType.Touch
+                        val buttons = domButtonMask(
+                            primary = event.buttons.isPressed(0),
+                            secondary = event.buttons.isPressed(1),
+                            tertiary = event.buttons.isPressed(2),
+                            back = event.buttons.isPressed(3),
+                            forward = event.buttons.isPressed(4),
+                            pressed = change.pressed,
+                            touch = touch,
+                        )
+                        // ChromeBrowser.svelte:323-326 listens to down, up,
+                        // and move. The tracker preserves the held mask during
+                        // a drag and emits hover moves with no buttons.
+                        tracker.accept(
+                            PointerSample(dx, dy, change.pressed, buttons, touch),
+                        ).forEach(onPointerEvent)
                     }
                 }
             },
@@ -319,6 +341,14 @@ private fun BrowserCanvasView(
         }
     }
 }
+
+/** Pure address-bar synchronization rule, kept separate for regression tests. */
+internal fun addressBarSyncValue(
+    input: String,
+    serverUrl: String,
+    focused: Boolean,
+    dirty: Boolean,
+): String = if (focused || dirty) input else serverUrl
 
 /** VNCAuth password (novnc sendCredentials). */
 @Composable

@@ -65,7 +65,7 @@ Verified against the `open-webui` server clone.
 | New chat flow | the CLIENT creates the chat first: POST /api/v1/chats/new (title inside `chat` dict — models/chats.py:673-675); a chat-less send = a TEMP chat server-side, nothing saved | Chat.svelte:4817-4847 + Beacon 2026-11-03 trace |
 | task_ids response | with session_id+chat_id: `POST /api/chat/completions` → `{status: true, task_ids: [...], chat_id}` and the stream rides socket events (chat:completion deltas) | main.py:1813-1930 |
 | Terminal event | `chat:completion {done:true, output, title, usage}` (middleware.py:6341-6379) | clone + fixtures |
-| ask_user | builtin tool (builtin.py:543-660) emits `request:user_input` via event_call; **the interactive call was NOT delivered to a correctly-authed first-party client (probe + Beacon) — the server resolved the tool internally**; Beacon auto-answers `{status:'cancelled', answers:{}}` so the turn completes | probe 2026-11-03 log; socket/main.py:1790-1810 |
+| ask_user | builtin tool (builtin.py:634-740) emits `request:user_input` via event_call with `{questions,allow_other,timeout_ms}` nested under `data`; Beacon answers the original socket ack with `{answers:{id:label}}` or `{status:'cancelled',answers:{}}`. The older probe could not deliver the call, so the saved-chat HTTP resolve path remains as fallback | `backend/open_webui/tools/builtin.py:634-740`; `backend/open_webui/socket/main.py:1814-1862` |
 | /api/chat/completed | reads `data['session_id']` unconditionally (utils/chat.py:353) and the outlet filters run INLINE on 0.12 (middleware.py:6377); Beacon sends session_id + skips the completed call for servers ≥0.10 | trace 400 "'session_id'" |
 
 ## Tool approval (2026-11-03, tool_approval.py)
@@ -873,9 +873,25 @@ BrowserViewModel/BrowserScreen (chrome WS stream + VNC fallback, two sockets via
 `javax.inject.Provider<MachineSocket>`, session DELETE-on-clear, address
 parsing, viewport = container dp), DesktopCanvas (Bitmap-backed RfbDisplay +
 frames drawJpeg), DesktopKeys (Android-keycode → DOM-code/keysym map +
-soft-keyboard fallback). B17 scope: desktop + browser streaming live; desktop
-audio deferred; proxy-mode WebView deferred; terminal-shell WS client still
-absent (B18+).
+soft-keyboard fallback), BrowserKeys (DOM key/code + Windows VK projection),
+and TerminalShellClient/TerminalShellScreen (the B18 shell client and native
+shell surface). Desktop audio and proxy-mode WebView remain deferred.
+
+### Desktop/browser input and frame hardening (2026-12-27)
+
+| Item | Verified behavior | Proof (open-webui clone) |
+| --- | --- | --- |
+| Chrome keyboard | Send DOM `key` and `code`, the browser's Windows `keyCode` as `windowsVirtualKeyCode`, and modifier bits 1 alt / 2 ctrl / 4 meta / 8 shift. A keyDown carries one-character `text` only without Ctrl/Meta; Enter uses `\r`, Space uses ` `, and Ctrl/Meta editing shortcuts may carry `commands`. Ctrl/Meta+V is left to the remote editor. | `ChromeBrowser.svelte:138-139,156-191,307-312` |
+| Pointer masks | Chrome/frames use DOM `event.buttons`: 1 left, 2 right, 4 middle, 8 back, 16 forward. Beacon keeps that mask for frames/Chrome and converts right/middle and extended bits only at the RFB boundary. | `ChromeBrowser.svelte:140-153,323-326`; frames input `native.py:31-34` |
+| Browser retry | Every connection attempt gets a fresh 15 s timeout. Failed attempts count toward the three-attempt cap; reconnect delay is `min(1000 * 2^(attempts-1), 10000)` ms. | `ChromeBrowser.svelte:195-200,230-241,255-276` |
+| Frame rectangles | The protocol canvas is `width × height`; a decoded JPEG is drawn at `(x,y,w,h)`, including a partial first rectangle. H.264 config lengths beyond the packet are invalid input, not an exception. | `FrameCanvas.svelte:3-21`; packet shapes `frames.py:172,186,190`, `video.py:51` |
+| URL elicitation | The web opens the anchor and acknowledges `{action:'accept'}` from that user action. Beacon validates HTTP(S), launches `Intent.ACTION_VIEW`, and acknowledges only after a successful launch. | `ElicitationDialog.svelte:62-70` |
+
+The corresponding regressions are in `BrowserKeysTest`, `TerminalPointerTest`,
+`BrowserViewModelTest`, `DesktopFrameTest`, `DesktopCanvasTest`,
+`MachineSocketTest`, `TerminalShellKeysTest`, and `ChatViewModelSendTest`.
+Embed arrays, including an explicit empty array, remain authoritative clears;
+see the structured MCP embed section below.
 
 ## Misc gates: watermark, community sharing, active-user count (2026-12-18, gap-analysis Phase 6 B18)
 
@@ -1141,3 +1157,77 @@ pasted `Cookie` header remains the manual fallback.
   trim, encode round-trip, defensive decode) + `InterceptorRulesTest`
   (captured cookies ride same-origin, never cross-origin, manual override,
   blank attaches nothing).
+
+## Webpage attachments (2026-12-27)
+
+| Call / shape | Verified behavior | Proof (open-webui clone) |
+| --- | --- | --- |
+| `POST /api/v1/retrieval/process/url?process=true` | JSON body `{url, collection_name}` (`collection_name` may be null); response `{status,type,name,url,collection_name?,content?,file?}`. `web`/`youtube` return raw text in `content`; `image`/`file` return the uploaded file model in `file`. | `backend/open_webui/routers/retrieval.py:422-433,2094-2165`; `src/lib/apis/retrieval/index.ts:341-380` |
+| Webpage input | Newline-separated absolute HTTP(S) URLs are trimmed, invalid lines discarded, and duplicates removed. | `src/lib/components/chat/MessageInput/AttachWebpageModal.svelte:20-35`; `src/lib/utils/index.ts:1049-1059` |
+| Completion attachment conversion | Text items use `{type:'text',name,url,context:'full',file:{data:{content},meta:{name,source}}}`. Uploaded image/file items use the server id, `type`, `url:<id>`, `content_type`, `size`, `collection_name`, and the full uploaded `file` object. | `src/lib/components/chat/Chat.svelte:2588-2652` |
+
+Beacon implements this in `FilesApi.processUrl`, `WebpageUrls`, and
+`FileAttachment.fromProcessUrl`; the composer dialog feeds the existing pending
+attachment chips and send pipeline. Fixtures: `FilesApiProcessUrlTest` and
+`WebpageAttachmentTest`.
+
+## Terminal shell sessions (2026-12-27, core API/client slice)
+
+The Open Terminal upstream is external to the Open WebUI clone; these shapes are
+verified against the web client and the Open WebUI proxy, not guessed from a
+mobile UI. `MachinesApi` rides the existing machine prefix and catch-all proxy.
+
+| Item | Verified behavior | Proof (open-webui clone) |
+| --- | --- | --- |
+| Create session | `POST {machineBase}/api/terminals` with **no body** → `{id}` | `src/lib/stores/chatViewStates.ts:286-292`; proxy methods/body forwarding `backend/open_webui/routers/machines.py:558-580,684-696` |
+| Revalidate session | `GET {machineBase}/api/terminals/{encodeURIComponent(sessionId)}` before each socket attempt | `src/lib/components/chat/XTerminal.svelte:145-154`; `src/lib/components/chat/Tabs.svelte:825-831` |
+| Delete session | `DELETE {machineBase}/api/terminals/{encodeURIComponent(sessionId)}` | `src/lib/components/chat/Tabs.svelte:562-567` |
+| Shell socket | `WS {machineBase}/api/terminals/{encoded session id}`; the proxy quotes the opaque id as one upstream segment | `backend/open_webui/routers/machines.py:878-880,920-927` |
+| First-message auth | On open send `{resume:true, cursor, flow_control:true, process_info:true, type:'auth', instance_user_id?, model_id?, token, chat_id}`; token is the current JWT, never a URL token | `src/lib/apis/machines/socket.ts:38-60`; `backend/open_webui/routers/machines.py:784-816,942-948`; `XTerminal.svelte:151-169` |
+| Input controls | Binary input bytes; JSON `{type:'resize',cols,rows}`, `{type:'ack',cursor}`, `{type:'ping'}`; chat bind `{type:'chat',chat_id}` | `XTerminal.svelte:163-166,218-224,317-332`; `src/lib/apis/machines/socket.ts:3-35` |
+| Server controls/output | `process {name}`, `flow_control`, `output {end,truncated}`, `chat {chat_id?,error?}`; binary output carries the pending `end`; non-control text is rendered as output | `XTerminal.svelte:173-237`; chat confirmation `src/lib/apis/machines/socket.ts:12-35` |
+| Resume/flow control | After binary output, advance cursor to `end`; when flow control was requested, send `{type:'ack',cursor}`; `output.truncated` emits the earlier-output notice | `XTerminal.svelte:191-235` |
+| Close/reconnect | Stop on 1000, 4001, 4003, 4004; other closes/transport failures retry with 1 s doubling to 10 s; revalidate and resume on each attempt | `XTerminal.svelte:238-260`; proxy close forwarding `backend/open_webui/routers/machines.py:961-1026` |
+
+Beacon implementation: `core/api/MachinesApi.kt` (session create/revalidate/
+delete), `core/network/machine/TerminalShellProtocol.kt` (pure codec and
+control builders), and `core/network/machine/TerminalShellClient.kt` (socket,
+cursor/ack, chat binding, ping and reconnect loop). `MachineSocket` queues the
+first-message auth before publishing `Opened` (so consumer resize/ping frames
+follow it) and normalizes ws(s) origins for the existing same-origin credential
+lookup. Fixtures: `MachinesApiTerminalTest`,
+`TerminalShellProtocolTest`, and `MachineSocketTest`.
+
+## Live socket confirmations and elicitation (2026-12-27)
+
+| Item | Verified behavior | Proof (open-webui clone) |
+| --- | --- | --- |
+| Interactive envelope | `sio.call('events', {chat_id,message_id,data:{type,data}})` keeps the Socket.IO ack. Interactive types are `confirmation`, `input`, `request:user_input`, and `request:elicitation`; the server adds `interaction_id` and emits `request:interaction:done` after resolution | `backend/open_webui/socket/main.py:1814-1833,1843-1862,1895-1905` |
+| Tool confirmation | `{type:'confirmation',data:{tool_call:{id,name,arguments}}}` is approved only by ack `true`; any other value rejects the call | `backend/open_webui/utils/middleware.py:3262-3273`; web dispatch `src/lib/components/chat/Chat.svelte:1894-1923` |
+| Generic confirmation/input | `confirmation` uses title/message and Boolean ack; `input` uses title/message/placeholder/value/input type/options and returns the entered value (or `false` on cancel) | `src/lib/components/chat/Chat.svelte:2141-2175,6281-6302` |
+| MCP elicitation | `{type:'request:elicitation',data:{mode,message,requestedSchema,server_name,url?}}`; accepted form responses are `{action:'accept',content}` and the other actions are `decline`/`cancel` | `backend/open_webui/utils/mcp/client.py:93-123`; `src/lib/components/chat/ElicitationDialog.svelte:30-45,62-169` |
+| Ask-user response | `{answers:{questionId:label}}`; cancellation is `{status:'cancelled',answers:{}}`. A live ack must not be followed by a second HTTP resolve | `backend/open_webui/tools/builtin.py:716-740`; `backend/open_webui/socket/main.py:1861-1862` |
+
+Beacon keeps these calls in a queue and resolves the original ack in `ChatEngine` /
+`SocketEnvelope.replyJson`; `HostInteractionDialog.kt` provides the native dialogs.
+Fixtures: `HostInteractionTest` and `ChatEngineInteractionTest`.
+
+## Structured MCP app embeds (2026-12-27)
+
+| Item | Verified behavior | Proof (open-webui clone) |
+| --- | --- | --- |
+| Embed object | `{type:'mcp_app',server_id,tool_name,binding,arguments,result}`; `arguments` and raw `result` must remain JSON trees | `backend/open_webui/utils/mcp/client.py:236-252`; `src/lib/components/chat/Messages/MCPApp.svelte:4-11` |
+| Render dispatch | Object embeds with `type === 'mcp_app'` use `MCPApp.svelte`; string embeds retain the iframe path | `src/lib/components/chat/Messages/ResponseMessage.svelte:836-855`; `src/lib/components/common/ToolCallDisplay.svelte:245-268` |
+| Embed clearing | `chat:message:embeds` / `embeds` assigns `message.embeds = data.embeds` even for `[]`; an explicit empty array clears prior cards. Saved message embeds are also retained on Room reload. | `src/lib/components/chat/Chat.svelte:2042-2043`; `src/lib/components/chat/Messages/ResponseMessage.svelte:755-772` |
+| RPC | `POST /api/v1/tools/id/{encodeURIComponent('server:mcp:'+server_id)}/mcp/app/rpc` with exactly `{tool_name,binding,method,params}`; methods are `tools/call`, `resources/read`, `resources/list`, `ui/resource` | `backend/open_webui/routers/tools.py:292-359`; `src/lib/components/chat/Messages/MCPApp.svelte:42-67` |
+| UI resource | `ui/resource` returns `{html,ui,tool,csp,additional_csp}`; the web injects both CSP directives into the app document | `backend/open_webui/routers/tools.py:342-350`; `src/lib/components/chat/Messages/MCPApp.svelte:112-224` |
+| AppBridge transport | JSON-RPC 2.0 over `postMessage`; `ui/initialize` negotiates `protocolVersion` and returns `hostInfo`, `hostCapabilities`, and `hostContext`; `ui/notifications/initialized` is followed by `tool-input` and `tool-result`; size/theme changes use `host-context-changed`; teardown uses `ui/resource-teardown` | `src/lib/components/chat/Messages/MCPApp.svelte:17-18,112-224`; `package.json:73` pins `@modelcontextprotocol/ext-apps` 2.0.4 |
+| App callbacks | `tools/call` requires a Tool call confirmation before RPC; `resources/read`/`resources/list` forward to the same RPC route; `ui/message` requires Confirm Prompt from Embed; `ui/open-link` allows only HTTP(S) without credentials; `ui/download-file` requires Download confirmation and saves embedded or fetched resources | `src/lib/components/chat/Messages/MCPApp.svelte:69-110,139-190`; RPC allow-list/validation at `backend/open_webui/routers/tools.py:292-359` |
+
+Beacon decodes these objects into `ChatPart.McpApp`, preserves them through the
+stream and Room repaint paths, and provides `McpAppApi`, a sandboxed document,
+and the native AppBridge. The bridge implements initialization, tool/resource
+RPC, prompt/link/download confirmations, host context, size reporting, and
+graceful teardown. Unsupported RPC methods return JSON-RPC errors because the
+server route does not expose them. Fixtures: `McpAppEmbedsTest`,
+`McpAppStreamParserTest`, `McpAppApiTest`, and `McpAppBridgeTest`.

@@ -1,0 +1,39 @@
+[
+  "<div>legacy html embed</div>",
+  {
+    "type": "mcp_app",
+    "server_id": "server one",
+    "tool_name": "weather",
+    "binding": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "arguments": {
+      "city": "Montréal",
+      "options": {
+        "units": "c",
+        "flags": [true, null, 3.5]
+      }
+    },
+    "result": {
+      "content": [
+        {
+          "type": "text",
+          "text": "Sunny"
+        }
+      ],
+      "structuredContent": {
+        "temperature": 22,
+        "nested": {
+          "values": [1, "two", false, null]
+        }
+      },
+      "_meta": {
+        "widget": {
+          "theme": "dark"
+        }
+      }
+    }
+  },
+  {
+    "type": "future_embed",
+    "value": "unknown objects are tolerated"
+  }
+]

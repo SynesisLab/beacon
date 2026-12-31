@@ -45,11 +45,14 @@ object ChatReconciler {
                 // orphans on sync and activePathFrom collapses to the leaf,
                 // wiping every earlier message from the visible thread
                 // (user report: regenerate wiped all previous messages).
-                if (entity.parentId == null) {
-                    localRow?.parentId?.let { known -> entity.copy(parentId = known) } ?: entity
-                } else {
-                    entity
-                }
+                val parentId = if (entity.parentId == null) localRow?.parentId ?: entity.parentId else entity.parentId
+                // Upserts replace the whole Row. Merge metadata so a partial
+                // server row cannot erase streamed embeds or other render state;
+                // an explicit embeds array (even []) still takes precedence.
+                entity.copy(
+                    parentId = parentId,
+                    meta = localRow?.meta.orEmpty() + entity.meta,
+                )
             }
             when {
                 localRow == null -> upserts.add(incoming)
@@ -64,6 +67,7 @@ object ChatReconciler {
 
                 localRow.content != incoming.content ||
                     localRow.outputJson != incoming.outputJson ||
+                    localRow.meta != incoming.meta ||
                     localRow.done != incoming.done -> upserts.add(incoming)
 
                 else -> Unit // equal: no-op (idempotent)
@@ -99,6 +103,8 @@ object ChatReconciler {
             // meta so repaints render the media parts (renderOf parses it).
             (files as? kotlinx.serialization.json.JsonArray)?.takeIf { it.isNotEmpty() }
                 ?.let { put("files", it.toString()) }
+            // Presence matters: [] is an explicit clear, not an absent field.
+            (embeds as? kotlinx.serialization.json.JsonArray)?.let { put("embeds", it.toString()) }
             // B1 internal rows (subagents.py:534): carry the delegation-report
             // meta so ChatEngine can render the structured rows.
             putAll(internalMeta)

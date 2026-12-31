@@ -136,6 +136,7 @@ class ChatEngine(
         val chatId: String? = null,
         val messageId: String? = null,
         val callId: String? = null,
+        val interactionId: String? = null,
     )
 
     /**
@@ -176,6 +177,8 @@ class ChatEngine(
 
     private var currentCall: Call? = null
     private var streamJob: Job? = null
+    /** Invalidates post-stream work when a newer send or stop starts. */
+    private var streamGeneration = 0L
 
     // Stream-local accumulation (reset per send; mirrors the server fold)
     private var scanner = SseFrameScanner()
@@ -185,7 +188,9 @@ class ChatEngine(
     private var outputAdopted = false
     private var outputSeen = false
     private var outItems: List<JsonElement> = emptyList()
-    private var embedsHtml: List<String> = emptyList()
+    private var assistantEmbeds: List<JsonElement> = emptyList()
+    /** Distinguishes an explicit embeds:[] update from no embeds event. */
+    private var assistantEmbedsSeen = false
     /** B14: `chat:message:files` entries accumulated during the stream (the
      *  generate_video/generate_image builtins emit them; builtin.py:494-501).
      *  Folded into GeneratedVideo/GeneratedImage parts live; the server owns
@@ -284,9 +289,13 @@ class ChatEngine(
         // adopt no longer strands the topbar at "New chat" (2026-11-04).
         val roomTitle = runCatching { store.chatTitle(chatId) }.getOrNull()
         val roomTags = runCatching { store.chatTags(chatId) }.getOrDefault(emptyList())
-        _state.value = ChatUiModel(
+        val current = _state.value
+        // Rendering Room must not replace transport state. In particular, a
+        // delayed repaint from an older turn must not clear a newer send's
+        // busy flag or streaming message id.
+        _state.value = current.copy(
             chatId = chatId,
-            title = roomTitle ?: _state.value.title,
+            title = roomTitle ?: current.title,
             tags = roomTags,
             messages = path.map { row ->
                 // §4 version count: a node's siblings = its PARENT's childrenIds
@@ -298,8 +307,8 @@ class ChatEngine(
                     branchIndex = parent?.childrenIds?.indexOf(row.messageId)?.coerceAtLeast(0) ?: 0,
                 )
             },
-            usage = _state.value.usage,
-            contextUsage = _state.value.contextUsage,
+            usage = current.usage,
+            contextUsage = current.contextUsage,
         )
     }
 
@@ -361,7 +370,10 @@ class ChatEngine(
                             // died mid-reasoning — keep the card spinning there only.
                             reasoningActive = !entity.done && entity.content.isNullOrBlank(),
                             outputItems = outputItems,
-                            outputSeen = outputItems.isNotEmpty(),
+                            // Presence, not length, is authoritative: an
+                            // persisted `output: []` must suppress legacy
+                            // content just like the live parser does.
+                            outputSeen = outElement is JsonArray,
                             // Stored follow-ups ride the message's followUps field
                             // (middleware.py:3646) → meta JSON (2026-11-06: old
                             // chats lost them because the DTO dropped the field).
@@ -378,6 +390,12 @@ class ChatEngine(
                                 runCatching {
                                     (json.parseToJsonElement(raw) as? kotlinx.serialization.json.JsonArray)
                                         ?.mapNotNull { it as? kotlinx.serialization.json.JsonObject }
+                                }.getOrNull().orEmpty()
+                            } ?: emptyList(),
+                            embeds = entity.meta["embeds"]?.let { raw ->
+                                runCatching {
+                                    (json.parseToJsonElement(raw) as? kotlinx.serialization.json.JsonArray)
+                                        ?.toList()
                                 }.getOrNull().orEmpty()
                             } ?: emptyList(),
                             streaming = !entity.done,
@@ -420,7 +438,7 @@ class ChatEngine(
                             outputSeen = outputSeen,
                             sourceCount = next.sourceCount,
                             followUps = next.followUps,
-                            embeds = embedsHtml,
+                            embeds = assistantEmbeds,
                             files = assistantFiles.toList(),
                             streaming = true,
                         ),
@@ -471,9 +489,9 @@ class ChatEngine(
         toolIds: List<String> = emptyList(),
         skillIds: List<String> = emptyList(),
         terminalId: String? = null,
-    ) {
-        if (text.isBlank() || _state.value.busy) return
-        launchStream {
+    ): Boolean {
+        if (text.isBlank() || _state.value.busy) return false
+        return launchStream {
             sendParams(text, modelId, toolIds = toolIds, skillIds = skillIds)
                 .copy(files = files, features = features, temporary = temporary, terminalId = terminalId)
         }
@@ -536,23 +554,23 @@ class ChatEngine(
         }
     }
 
-    private fun launchStream(block: suspend () -> SendPlan) {
-        if (_state.value.busy) return
+    private fun launchStream(block: suspend () -> SendPlan): Boolean {
+        if (_state.value.busy) return false
         // Set busy SYNCHRONOUSLY: the guard above reads state before the
         // coroutine gets a chance to run, so a double-tap could launch two
         // streams and paint the optimistic pair twice (user report
         // 2026-11-06: the first message of a chat showed duplicated until
         // reboot repainted from Room).
         _state.value = _state.value.copy(busy = true)
-        // A new send abandons any open interactive leg (the server times the
-        // held calls out on its own).
-        _inputPrompt.value = null
-        _toolApproval.value = null
+        // A new send abandons any open interactive leg. Answer the original
+        // acks first so the server does not wait for a dialog that is gone.
+        cancelQueuedInteractions()
+        val generation = ++streamGeneration
         streamJob = scope.launch {
             // The foreground lease holds the stream alive while backgrounded (§6.3).
             appContext?.let { StreamingLeaseService.start(it) }
             try {
-                sendFromParams(block())
+                sendFromParams(block(), generation)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -565,6 +583,7 @@ class ChatEngine(
                 appContext?.let { StreamingLeaseService.stop(it) }
             }
         }
+        return true
     }
 
     /** Intent: stop (§6.3) — abort the transfer, user-level stop route, mark interrupted. */
@@ -572,6 +591,7 @@ class ChatEngine(
 
     /** Cancel the live transfer + post the user-level stop; partial text kept, busy cleared. */
     private fun abortStream() {
+        streamGeneration++
         currentCall?.cancel()
         streamJob?.cancel()
         val chatId = _state.value.chatId
@@ -611,6 +631,8 @@ class ChatEngine(
     }
 
     fun close() {
+        streamGeneration++
+        cancelQueuedInteractions()
         currentCall?.cancel()
         streamJob?.cancel()
         scope.coroutineContext.cancelChildren()
@@ -694,7 +716,7 @@ class ChatEngine(
             ?: _state.value.streamingMessageId,
     )
 
-    private suspend fun sendFromParams(plan: SendPlan) {
+    private suspend fun sendFromParams(plan: SendPlan, generation: Long) {
         // Temporary chats: the id scheme is client-owned, nothing persists (§9.3).
         val tempId = if (plan.temporary) {
             (tempSessionId ?: "temporary:${UUID.randomUUID()}").also { tempSessionId = it }
@@ -864,7 +886,8 @@ class ChatEngine(
         outputAdopted = false
         outputSeen = false
         outItems = emptyList()
-        embedsHtml = emptyList()
+        assistantEmbeds = emptyList()
+        assistantEmbedsSeen = false
         assistantFiles.clear()
         pendingDisplayPath = null
         // The hang clock starts at send: a transfer that never yields its first
@@ -967,7 +990,7 @@ class ChatEngine(
             drainTaskSocket(taskPayload!!, assistantMessageId)
         }
         // The chat id may have been learned mid-stream (chat:list); resolve at finalize.
-        finalizeAssistant(assistantMessageId)
+        finalizeAssistant(assistantMessageId, generation)
     }
 
     /** Set by the terminal fold (chat:completion done:true / [DONE]). */
@@ -994,14 +1017,44 @@ class ChatEngine(
         eventCollector?.cancel()
         eventCollector = scope.launch {
             s.events.collect { envelope ->
-                // Interactive host calls (ask_user) surface on the UI, not the fold.
                 val type = (envelope.data["type"] as? JsonPrimitive)?.content
-                if (type == "request:user_input" && envelope.canReply()) {
-                    _inputPrompt.value = parseInputRequest(envelope)
-                    return@collect
-                }
                 val chatId = _state.value.chatId
                 val sameChat = envelope.chatId == null || chatId == null || envelope.chatId == chatId
+
+                // The server emits this after every interactive call, including
+                // calls whose ack has already been answered. It is not a stream
+                // frame and must never reach the message fold.
+                if (type == "request:interaction:done") {
+                    val done = interactionPayload(envelope)
+                    val id = string(done["interaction_id"])
+                    if (id != null) {
+                        _hostInteractions.value = _hostInteractions.value.filterNot { it.id == id }
+                        _inputPrompt.value?.takeIf { it.interactionId == id }?.let { _inputPrompt.value = null }
+                    }
+                    return@collect
+                }
+
+                if (type != null && type in INTERACTIVE_SOCKET_TYPES) {
+                    if (!sameChat) {
+                        // Do not leave a server-side tool waiting on a call for
+                        // another open chat. The web client uses the same cancel
+                        // response when its chat is not visible.
+                        if (envelope.canReply()) envelope.replyJson(cancellationFor(type))
+                        return@collect
+                    }
+                    if (!envelope.canReply()) return@collect
+                    when (type) {
+                        "request:user_input" -> {
+                            val request = parseInputRequest(envelope)
+                            if (request.questions.isNotEmpty()) _inputPrompt.value = request
+                        }
+                        else -> parseHostInteraction(envelope)?.let { request ->
+                            _hostInteractions.value = _hostInteractions.value + request
+                        }
+                    }
+                    return@collect
+                }
+
                 if (sameChat) {
                     val target = activeAssistantId ?: envelope.messageId ?: ""
                     owuiParserForTask.onFrame(SseFrameScanner.Frame(null, envelope.data.toString()))
@@ -1021,9 +1074,18 @@ class ChatEngine(
     private val _toolApproval = MutableStateFlow<ToolApprovalRequest?>(null)
     val toolApproval: StateFlow<ToolApprovalRequest?> = _toolApproval.asStateFlow()
 
+    /** Live socket confirmations, input requests, and MCP elicitations. The
+     *  list is a queue: only the first request is shown, and each resolution
+     *  answers that request's original Socket.IO ack. */
+    private val _hostInteractions = MutableStateFlow<List<HostInteractionRequest>>(emptyList())
+    val hostInteractions: StateFlow<List<HostInteractionRequest>> = _hostInteractions.asStateFlow()
+
     /** builtin.py:620-640 — the normalized question shape arriving on the wire. */
     private fun parseInputRequest(envelope: dev.beacon.core.network.socket.SocketEnvelope): InputRequest {
-        val questions = (envelope.data["questions"] as? JsonArray).orEmpty().mapNotNull { raw ->
+        // builtin.py wraps the tool arguments in event_data.data. Accept the
+        // flattened form too for older servers and captured fixtures.
+        val payload = interactionPayload(envelope)
+        val questions = (payload["questions"] as? JsonArray).orEmpty().mapNotNull { raw ->
             val q = raw as? JsonObject ?: return@mapNotNull null
             val id = (q["id"] as? JsonPrimitive)?.content ?: return@mapNotNull null
             InputQuestion(
@@ -1042,9 +1104,12 @@ class ChatEngine(
         }
         return InputRequest(
             questions = questions,
-            allowOther = (envelope.data["allow_other"] as? JsonPrimitive)?.jsonBool() ?: true,
-            timeoutMs = 120_000L,
+            allowOther = (payload["allow_other"] as? JsonPrimitive)?.jsonBool() ?: true,
+            timeoutMs = long(payload["timeout_ms"]) ?: 120_000L,
             envelope = envelope,
+            chatId = envelope.chatId,
+            messageId = envelope.messageId,
+            interactionId = string(payload["interaction_id"]),
         )
     }
 
@@ -1145,17 +1210,20 @@ class ChatEngine(
     fun answerInput(answers: Map<String, String>) {
         val prompt = _inputPrompt.value ?: return
         _inputPrompt.value = null
-        // The live ack (when the server made the interactive call) and the
-        // HTTP resolve are the same resolution from the server's view; the
-        // HTTP one wins whenever the chat is saved (the resume = a normal
-        // completion drain, §6.1).
-        prompt.envelope?.reply(
-            buildJsonObject {
-                put("answers", buildJsonObject {
-                    answers.forEach { (id, label) -> put(id, kotlinx.serialization.json.JsonPrimitive(label)) }
-                })
-            },
-        )
+        // A live call resolves through its original ack; the saved-chat HTTP
+        // resolve remains the fallback when no live envelope was delivered.
+        if (prompt.envelope != null) {
+            // A live call is already tied to the server's pending tool. A
+            // second HTTP resolve would resume the same call twice.
+            prompt.envelope.reply(
+                buildJsonObject {
+                    put("answers", buildJsonObject {
+                        answers.forEach { (id, label) -> put(id, kotlinx.serialization.json.JsonPrimitive(label)) }
+                    })
+                },
+            )
+            return
+        }
         val chatId = prompt.chatId ?: _state.value.chatId ?: return
         val messageId = prompt.messageId ?: _state.value.streamingMessageId ?: return
         resolveAndDrain(chatId, messageId, prompt.callId.orEmpty(), "answer", answers)
@@ -1175,6 +1243,7 @@ class ChatEngine(
         action: String,
         answers: Map<String, String>?,
     ) {
+        val generation = streamGeneration
         scope.launch {
             taskTerminated = false
             activeAssistantId = messageId
@@ -1188,7 +1257,7 @@ class ChatEngine(
                 var payload: JsonObject? = null
                 drain(resolveCall, messageId, onTaskPayload = { payload = it })
                 if (payload != null) drainTaskSocket(payload, messageId)
-                finalizeAssistant(messageId)
+                finalizeAssistant(messageId, generation)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1216,14 +1285,45 @@ class ChatEngine(
     fun cancelInput() {
         val prompt = _inputPrompt.value ?: return
         _inputPrompt.value = null
+        if (prompt.envelope != null) {
+            prompt.envelope.replyJson(cancellationFor("request:user_input"))
+            return
+        }
         val chatId = prompt.chatId ?: _state.value.chatId ?: return
         val messageId = prompt.messageId ?: return
-        prompt.envelope?.cancelReply()
         scope.launch {
             runCatching {
                 api.resolveToolCall(chatId, messageId, prompt.callId.orEmpty(), "answer", timedOut = true).execute().use { }
             }
         }
+    }
+
+    /** Answer one queued socket confirmation/input/elicitation call. */
+    fun resolveHostInteraction(id: String, value: JsonElement) {
+        val request = _hostInteractions.value.firstOrNull { it.id == id } ?: return
+        _hostInteractions.value = _hostInteractions.value.filterNot { it.id == id }
+        request.envelope.replyJson(value)
+    }
+
+    fun cancelHostInteraction(id: String) {
+        val request = _hostInteractions.value.firstOrNull { it.id == id } ?: return
+        resolveHostInteraction(id, cancellationFor(request.type))
+    }
+
+    fun submitHostInput(id: String, value: String) =
+        resolveHostInteraction(id, JsonPrimitive(value))
+
+    fun respondToElicitation(id: String, action: String, content: JsonObject? = null) =
+        resolveHostInteraction(id, elicitationResponse(action, content))
+
+    private fun cancelQueuedInteractions() {
+        _hostInteractions.value.forEach { request ->
+            request.envelope.replyJson(cancellationFor(request.type))
+        }
+        _hostInteractions.value = emptyList()
+        _inputPrompt.value?.envelope?.replyJson(cancellationFor("request:user_input"))
+        _inputPrompt.value = null
+        _toolApproval.value = null
     }
 
     /**
@@ -1403,7 +1503,15 @@ class ChatEngine(
             }
             is StreamEvent.ChatListDiscovered -> adoptLearnedChat(event.chatId, assistantMessageId)
             is StreamEvent.Embeds -> {
-                embedsHtml = event.htmlList
+                assistantEmbeds = event.embeds
+                assistantEmbedsSeen = true
+                chatId?.let {
+                    store.updateAssistantMeta(
+                        it,
+                        assistantMessageId,
+                        mapOf("embeds" to kotlinx.serialization.json.JsonArray(event.embeds).toString()),
+                    )
+                }
                 foldPartsFor(assistantMessageId) { it }
             }
             is StreamEvent.UsageUpdate -> patch { copy(usage = event.usage) }
@@ -1461,6 +1569,9 @@ class ChatEngine(
                 outputJson = null,
                 done = false,
                 timestamp = System.currentTimeMillis(),
+                meta = if (assistantEmbedsSeen) mapOf(
+                    "embeds" to kotlinx.serialization.json.JsonArray(assistantEmbeds).toString(),
+                ) else emptyMap(),
             ),
         )
         store.setCurrentMessage(chatId, assistantMessageId)
@@ -1480,11 +1591,13 @@ class ChatEngine(
         )
     }
 
-    private suspend fun finalizeAssistant(assistantMessageId: String) {
+    private suspend fun finalizeAssistant(assistantMessageId: String, generation: Long) {
+        if (generation != streamGeneration) return
         val now = System.currentTimeMillis()
         // The throttle's tail: any un-flushed ≤48ms of tokens folds now — the
         // final state never misses the stream's last words.
         flushFoldParts(assistantMessageId)
+        if (generation != streamGeneration) return
         val chatId = _state.value.chatId
         if (chatId != null) {
             store.updateAssistantContent(
@@ -1496,33 +1609,38 @@ class ChatEngine(
                 timestamp = now,
             )
         }
+        // A newer send may have started while the Room write suspended. Never
+        // let this older turn clear its busy/streaming state or repaint over it.
+        if (generation != streamGeneration) return
         _state.value = _state.value.copy(busy = false, streamingMessageId = null, statusText = null)
 
         // §6.3 / 0.9-compat: the outlet filters run INLINE on current servers
         // (both paths, middleware.py:6377); the completed call remains for
         // pre-0.10 (server <0.9 ran them twice otherwise). The tree refresh
         // runs ALWAYS (a failing completed call must not skip it — the
-        // fresh-chat Room row bug, 2026-11-03).
-        if (chatId != null) {
+        // fresh-chat Room row bug, 2026-11-03), unless this turn was replaced.
+        if (chatId != null && generation == streamGeneration) {
             val inline = runCatching {
                 val v = store.serverVersion()?.split('.')?.mapNotNull { it.toIntOrNull() }
                 if (v != null && v.size >= 2) v[0] > 0 || v[1] >= 10 else false
             }.getOrDefault(false)
-            if (!inline) {
+            if (!inline && generation == streamGeneration) {
                 runCatching {
                     val completed = api.chatCompleted(completedBody(chatId, assistantMessageId))
-                    completedAdopt(completed)
+                    if (generation == streamGeneration) completedAdopt(completed)
                 }
             }
             runCatching {
-                if (store.refreshServerChat(chatId)) {
+                if (generation != streamGeneration) return@runCatching
+                if (store.refreshServerChat(chatId) && generation == streamGeneration && !_state.value.busy) {
                     paintFromStore(chatId)
                 }
+                if (generation != streamGeneration) return@runCatching
                 // §4: post-turn tree save = the web's per-send saveChatHandler —
                 // the streamed turn's node arrives parent-less server-side; the
                 // merged Room tree (the local parent outranks the server null)
                 // now pushes the corrected chain back (forks stay branched).
-                if (pendingTreeSave && assistantMessageId != null) {
+                if (pendingTreeSave) {
                     store.saveServerTree(chatId, assistantMessageId, activeModelId)
                 }
                 pendingTreeSave = false
@@ -1535,28 +1653,43 @@ class ChatEngine(
      * adopt only objects that carry an id (tree-safe), ignore the projection.
      */
     private suspend fun completedAdopt(response: JsonObject) {
-        val messages = response["messages"]
-        if (messages is JsonArray) {
-            messages.forEach { element ->
-                val obj = element as? JsonObject ?: return@forEach
-                val id = (obj["id"] as? JsonPrimitive)?.content ?: return@forEach
-                val role = (obj["role"] as? JsonPrimitive)?.content ?: return@forEach
-                if (role != MessageEntity.ROLE_ASSISTANT && role != MessageEntity.ROLE_USER) return@forEach
-                val chatId = _state.value.chatId ?: return@forEach
-                store.insertNode(
-                    MessageEntity(
-                        messageId = id,
-                        chatId = chatId,
-                        parentId = (obj["parentId"] as? JsonPrimitive)?.content
-                            ?: (obj["parent_id"] as? JsonPrimitive)?.content,
-                        role = role,
-                        content = (obj["content"] as? JsonPrimitive)?.content.orEmpty(),
-                        outputJson = obj["output"]?.toString(),
-                        done = true,
-                        timestamp = System.currentTimeMillis(),
-                    ),
-                )
-            }
+        val messages = response["messages"] as? JsonArray ?: return
+        val chatId = _state.value.chatId ?: return
+        val existingById = store.messages(chatId).associateBy { it.messageId }
+        messages.forEach { element ->
+            val obj = element as? JsonObject ?: return@forEach
+            val id = (obj["id"] as? JsonPrimitive)?.content ?: return@forEach
+            val role = (obj["role"] as? JsonPrimitive)?.content ?: return@forEach
+            if (role != MessageEntity.ROLE_ASSISTANT && role != MessageEntity.ROLE_USER) return@forEach
+            val existing = existingById[id]
+            val incomingParent = (obj["parentId"] as? JsonPrimitive)?.content
+                ?: (obj["parent_id"] as? JsonPrimitive)?.content
+            val embedsMeta = (obj["embeds"] as? JsonArray)?.let {
+                // [] is authoritative and must replace a previously streamed
+                // non-empty embed list; an omitted field leaves it untouched.
+                mapOf("embeds" to it.toString())
+            }.orEmpty()
+            val adopted = existing?.copy(
+                chatId = chatId,
+                parentId = incomingParent ?: existing.parentId,
+                role = role,
+                content = (obj["content"] as? JsonPrimitive)?.content ?: existing.content,
+                outputJson = (obj["output"] as? JsonArray)?.toString() ?: existing.outputJson,
+                done = true,
+                timestamp = System.currentTimeMillis(),
+                meta = existing.meta + embedsMeta,
+            ) ?: MessageEntity(
+                messageId = id,
+                chatId = chatId,
+                parentId = incomingParent,
+                role = role,
+                content = (obj["content"] as? JsonPrimitive)?.content.orEmpty(),
+                outputJson = (obj["output"] as? JsonArray)?.toString(),
+                done = true,
+                timestamp = System.currentTimeMillis(),
+                meta = embedsMeta,
+            )
+            store.insertNode(adopted)
         }
     }
 

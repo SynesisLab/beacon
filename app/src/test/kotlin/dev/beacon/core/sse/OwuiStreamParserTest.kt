@@ -196,6 +196,29 @@ class OwuiStreamParserTest {
         assertEquals("Model 'gpt-x' not found", surface.message)
     }
 
+    @Test
+    fun emptyEmbedArraysAreClearEventsAcrossTransportShapes() {
+        val frames = listOf(
+            """{"type":"chat:message:embeds","data":{"embeds":[]}}""",
+            """{"type":"embeds","data":[]}""",
+            """{"type":"chat:completion","data":{"embeds":[]}}""",
+            """{"choices":[{"delta":{"embeds":[]}}]}""",
+            """{"choices":[{"message":{"embeds":[]}}]}""",
+            """{"embeds":[]}""",
+            """{"type":"response.completed","response":{"embeds":[]}}""",
+            """{"type":"response.completed","embeds":[],"response":{}}""",
+            """{"type":"response.output_text.delta","embeds":[],"delta":"x"}""",
+        )
+
+        frames.forEach { raw ->
+            val events = parser.onFrame(SseFrameScanner.Frame("unknown", raw))
+                .filterIsInstance<StreamEvent.Embeds>()
+            assertEquals(raw, 1, events.size)
+            assertTrue(raw, events.single().embeds.isEmpty())
+            assertTrue(raw, events.single().htmlList.isEmpty())
+        }
+    }
+
     private fun parserFramesByName(name: String): List<StreamEvent> {
         val bytes = File("src/test/fixtures/sse/$name.sse").readBytes()
         val scanner2 = SseFrameScanner()

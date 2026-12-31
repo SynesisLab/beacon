@@ -64,6 +64,8 @@ fun PartsView(
     instanceUrl: String? = null,
     iframeCsp: String? = null,
     onPrompt: (String) -> Unit = {},
+    /** MCP app ui/message: confirmation → send immediately. */
+    onSendPrompt: (String) -> Unit = {},
     /** v4 FoldAware §2.4: non-null in book ≥840dp — ⤢ docks the card into the companion pane. */
     onDockCard: ((dev.beacon.core.render.ChatPart.HtmlCard) -> Unit)? = null,
 ) {
@@ -71,6 +73,7 @@ fun PartsView(
         val host = PartHost(
             httpClient = httpClient,
             onPrompt = onPrompt,
+            onSendPrompt = onSendPrompt,
             instanceUrl = instanceUrl,
             iframeCsp = iframeCsp,
             onFollowUp = onFollowUp,
@@ -96,6 +99,7 @@ private data class PartHost(
         { _, _, _, _, _ -> },
     /** Tool-card chip → composer prefill (input:prompt:submit). */
     val onPrompt: (String) -> Unit = {},
+    val onSendPrompt: (String) -> Unit = {},
     /** v4 §2.4: ⤢ on a card → companion pane (null on phone / narrow book). */
     val onDockCard: ((dev.beacon.core.render.ChatPart.HtmlCard) -> Unit)? = null,
 )
@@ -120,6 +124,14 @@ private fun RenderPart(
         is dev.beacon.core.render.ChatPart.AgentCall -> AgentCallCard(part)
         is dev.beacon.core.render.ChatPart.Citations -> CitationsPill(part)
         is dev.beacon.core.render.ChatPart.FollowUps -> FollowUpRow(part, host.onFollowUp)
+        is dev.beacon.core.render.ChatPart.McpApp ->
+            McpAppCard(
+                part = part,
+                client = host.httpClient,
+                instanceUrl = host.instanceUrl,
+                iframeCsp = host.iframeCsp,
+                onSendPrompt = host.onSendPrompt,
+            )
         is dev.beacon.core.render.ChatPart.HtmlCard ->
             when {
                 host.httpClient != null && (part.html != null || part.srcUrl != null) ->

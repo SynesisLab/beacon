@@ -95,7 +95,12 @@ class DesktopCanvas : RfbDisplay {
     override fun imageRect(x: Int, y: Int, width: Int, height: Int, mime: String, data: ByteArray) {
         // Tight/JPEG encodings carry a whole JPEG/PNG file (novnc display.js:364).
         val decoded = decodeImage(data, mime) ?: return
-        drawDecoded(decoded, x, y)
+        // RFB normally resizes the display before sending imageRect. If this is
+        // the first write, retain the decoded size while allowing for a nonzero
+        // origin and a destination rectangle smaller than the decoded image.
+        val canvasWidth = bitmap?.width ?: maxOf(decoded.width, x + width)
+        val canvasHeight = bitmap?.height ?: maxOf(decoded.height, y + height)
+        drawDecoded(decoded, canvasWidth, canvasHeight, x, y, width, height)
     }
 
     override fun desktopName(name: String) {
@@ -124,25 +129,78 @@ class DesktopCanvas : RfbDisplay {
 
     // ── frames transport ──────────────────────────────────────────────────
 
-    /** Paint a JPEG rect at ([x], [y]) — FrameCanvas.svelte:87-94. The first
-     *  frame is a full-size rect (0,0,width,height) that initialises the
-     *  canvas; later frames are change regions. */
-    fun drawJpeg(x: Int, y: Int, w: Int, h: Int, jpeg: ByteArray) {
+    /** Paint a JPEG rect using the protocol canvas and destination geometry —
+     *  FrameCanvas.svelte's `drawImage(image, x, y, w, h)`. A partial first
+     *  rectangle therefore still creates a [width]×[height] canvas. */
+    fun drawJpeg(width: Int, height: Int, x: Int, y: Int, w: Int, h: Int, jpeg: ByteArray) {
         val decoded = decodeImage(jpeg, "image/jpeg") ?: return
-        drawDecoded(decoded, x, y)
+        drawDecoded(decoded, width, height, x, y, w, h)
     }
 
-    private fun drawDecoded(decoded: Bitmap, x: Int, y: Int) {
-        val b = bitmap
-        if (b == null) {
-            // No canvas yet (frames transport before the first full frame):
-            // adopt the decoded bitmap as the canvas.
-            bitmap = decoded
-            bump()
-            return
+    /** Compatibility for legacy full-picture callers that do not have a
+     *  separate protocol canvas size. Frame packets use the overload above. */
+    fun drawJpeg(x: Int, y: Int, w: Int, h: Int, jpeg: ByteArray) {
+        val decoded = decodeImage(jpeg, "image/jpeg") ?: return
+        drawDecoded(decoded, 0, 0, x, y, w, h)
+    }
+
+    private fun drawDecoded(
+        decoded: Bitmap,
+        canvasWidth: Int,
+        canvasHeight: Int,
+        x: Int,
+        y: Int,
+        w: Int,
+        h: Int,
+    ) {
+        // The legacy JSON frame can omit dimensions. Valid frame packets always
+        // supply them; otherwise retain the old decoded-size fallback.
+        val current = bitmap
+        val targetWidth = when {
+            canvasWidth > 0 -> canvasWidth
+            current != null -> current.width
+            else -> decoded.width
         }
-        Canvas(b).drawBitmap(decoded, x.toFloat(), y.toFloat(), null)
+        val targetHeight = when {
+            canvasHeight > 0 -> canvasHeight
+            current != null -> current.height
+            else -> decoded.height
+        }
+        val hasProtocolCanvas = canvasWidth > 0 && canvasHeight > 0
+        val destinationWidth = if (!hasProtocolCanvas && w <= 0) decoded.width else w
+        val destinationHeight = if (!hasProtocolCanvas && h <= 0) decoded.height else h
+        if (targetWidth <= 0 || targetHeight <= 0 || destinationWidth <= 0 || destinationHeight <= 0) return
+
+        // BitmapFactory decodes an immutable bitmap by default. Never adopt it
+        // as the drawing surface: allocate (or copy into) a mutable backing
+        // bitmap, then draw the decoded image into the requested destination.
+        val target = mutableCanvas(targetWidth, targetHeight)
+        srcRect.set(0, 0, decoded.width, decoded.height)
+        dstRect.set(
+            x.toFloat(), y.toFloat(),
+            (x + destinationWidth).toFloat(), (y + destinationHeight).toFloat(),
+        )
+        Canvas(target).drawBitmap(decoded, srcRect, dstRect, null)
         bump()
+    }
+
+    /** Return a mutable canvas of the requested protocol dimensions. Same-size
+     *  updates retain their pixels; a protocol resize starts a fresh canvas,
+     *  matching assignment to HTMLCanvasElement.width/height. */
+    private fun mutableCanvas(width: Int, height: Int): Bitmap {
+        val current = bitmap
+        if (current != null && current.width == width && current.height == height && current.isMutable) {
+            return current
+        }
+        val target = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        target.eraseColor(BLACK)
+        if (current != null && current.width == width && current.height == height) {
+            // The only remaining case is an immutable same-size bitmap; copy
+            // it rather than attempting to draw into that immutable surface.
+            Canvas(target).drawBitmap(current, 0f, 0f, null)
+        }
+        bitmap = target
+        return target
     }
 
     private fun decodeImage(data: ByteArray, mime: String): Bitmap? = runCatching {

@@ -30,8 +30,10 @@ class DesktopKeysTest {
     @Test
     fun `editing keys carry their keysym`() {
         assertEquals(DesktopKey("Enter", 0xff0d), DesktopKeys.map(KeyEvent.KEYCODE_ENTER))
+        assertEquals(DesktopKey("Enter", 0xff0d), DesktopKeys.map(KeyEvent.KEYCODE_NUMPAD_ENTER))
         assertEquals(DesktopKey("Escape", 0xff1b), DesktopKeys.map(KeyEvent.KEYCODE_ESCAPE))
         assertEquals(DesktopKey("Backspace", 0xff08), DesktopKeys.map(KeyEvent.KEYCODE_BACK))
+        assertEquals(DesktopKey("Backspace", 0xff08), DesktopKeys.map(KeyEvent.KEYCODE_DEL))
         assertEquals(DesktopKey("Tab", 0xff09), DesktopKeys.map(KeyEvent.KEYCODE_TAB))
         assertEquals(DesktopKey("Space", 0x20), DesktopKeys.map(KeyEvent.KEYCODE_SPACE))
         assertEquals(DesktopKey("Delete", 0xffff), DesktopKeys.map(KeyEvent.KEYCODE_FORWARD_DEL))

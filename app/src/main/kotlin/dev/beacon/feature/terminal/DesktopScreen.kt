@@ -40,6 +40,8 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextOverflow
@@ -164,15 +166,29 @@ private fun DesktopCanvasView(
             .onSizeChanged { size -> containerWidth = size.width; containerHeight = size.height }
             .pointerInput(scale, left, top) {
                 awaitPointerEventScope {
+                    val tracker = PointerTracker()
                     while (true) {
                         val event = awaitPointerEvent()
-                        val change = event.changes.first()
+                        val change = event.changes.firstOrNull() ?: continue
                         if (scale <= 0f || bw == 0 || bh == 0) continue
                         val dx = (((change.position.x - left) / scale).toInt()).coerceIn(0, bw - 1)
                         val dy = (((change.position.y - top) / scale).toInt()).coerceIn(0, bh - 1)
-                        // Touch = left button (DOM bitmask 1); both transports
-                        // agree on 1 = left.
-                        onPointer(dx, dy, if (change.pressed) 1 else 0)
+                        val touch = change.type == PointerType.Touch
+                        val buttons = domButtonMask(
+                            primary = event.buttons.isPressed(0),
+                            secondary = event.buttons.isPressed(1),
+                            tertiary = event.buttons.isPressed(2),
+                            back = event.buttons.isPressed(3),
+                            forward = event.buttons.isPressed(4),
+                            pressed = change.pressed,
+                            touch = touch,
+                        )
+                        // NativeDesktop.svelte forwards event.buttons for
+                        // frames; DesktopViewModel converts that DOM mask to
+                        // RFB's different bit order for the VNC transport.
+                        tracker.accept(
+                            PointerSample(dx, dy, change.pressed, buttons, touch),
+                        ).forEach { pointer -> onPointer(pointer.x, pointer.y, pointer.buttons) }
                     }
                 }
             },

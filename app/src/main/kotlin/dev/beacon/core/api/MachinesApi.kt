@@ -128,6 +128,10 @@ data class BrowserSession(
     val chrome_available: Boolean = false,
 )
 
+/** Open Terminal session row returned by POST {prefix}/{id}/api/terminals. */
+@Serializable
+data class TerminalSession(val id: String)
+
 /**
  * Machine FILES surface — server parity, original implementation (GPL:
  * behavior read as spec, code ours).
@@ -403,6 +407,39 @@ class MachinesApi @Inject constructor(
                 .getOrNull()
         }
 
+    /** Create an Open Terminal shell. The web sends POST with NO body and
+     * decodes exactly the session id; do not substitute an empty JSON object.
+     * (chatViewStates.ts:286-292; the catch-all proxy is machines.py:558-580). */
+    suspend fun createTerminalSession(machineId: String): TerminalSession? =
+        withContext(Dispatchers.IO) {
+            client.newCall(
+                url(machineId, "api/terminals")
+                    .post(ByteArray(0).toRequestBody())
+                    .build(),
+            ).await().use { r ->
+                if (!r.isSuccessful) return@withContext null
+                runCatching {
+                    json.decodeFromString(TerminalSession.serializer(), r.body?.string().orEmpty())
+                }.getOrNull()
+            }
+        }
+
+    /** Revalidate a shell before connecting/reconnecting, as XTerminal does. */
+    suspend fun terminalSessionExists(machineId: String, sessionId: String): Boolean =
+        withContext(Dispatchers.IO) {
+            client.newCall(
+                url(machineId, "api/terminals/${escape(sessionId)}").get().build(),
+            ).await().use { it.isSuccessful }
+        }
+
+    /** DELETE {prefix}/{id}/api/terminals/{sid}; the id is one escaped segment. */
+    suspend fun deleteTerminalSession(machineId: String, sessionId: String): Boolean =
+        withContext(Dispatchers.IO) {
+            client.newCall(
+                url(machineId, "api/terminals/${escape(sessionId)}").delete().build(),
+            ).await().use { it.isSuccessful }
+        }
+
     /** B17 · ws(s) URL for a machine socket — scheme mirrors the instance
      * origin (socket.ts:44-49: https→wss, http→ws) and the path is the
      * machine base + the WS route (machines.py:884-911: events, desktop/stream,
@@ -410,6 +447,10 @@ class MachinesApi @Inject constructor(
      * [path] is machine-relative, e.g. "desktop/stream". */
     suspend fun machineSocketUrl(machineId: String, path: String): String =
         machineUrl(machineId, path).let { webSocketUrl(it) }
+
+    /** Shell socket URL with the opaque session id escaped as one segment. */
+    suspend fun terminalSocketUrl(machineId: String, sessionId: String): String =
+        machineSocketUrl(machineId, "api/terminals/${escape(sessionId)}")
 
     /** B17 · browser VIEW url — {machineBase}/browser/view/{browserSid}/{token}
      * (browser.ts:50-51; machines.py:481 route /{server_id}/browser/view/{sid}/

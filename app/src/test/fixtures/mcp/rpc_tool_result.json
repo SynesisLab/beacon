@@ -1,0 +1,16 @@
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "22 C"
+    }
+  ],
+  "structuredContent": {
+    "temperature": 22,
+    "unit": "c"
+  },
+  "isError": false,
+  "arbitrary": {
+    "array": [1, null, {"nested": true}]
+  }
+}

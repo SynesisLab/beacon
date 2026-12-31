@@ -58,6 +58,23 @@ sealed interface ChatPart {
         val libraries: List<String> = emptyList(),
     ) : ChatPart
 
+    /**
+     * Structured MCP app embed. The wire object is
+     * `{type:'mcp_app',server_id,tool_name,binding,arguments,result}`.
+     * `arguments` and `result` stay as JSON elements so nested tool payloads and
+     * widget-only metadata are not flattened or discarded.
+     */
+    data class McpApp(
+        val id: String,
+        val serverId: String,
+        val toolName: String,
+        val binding: String,
+        val arguments: JsonElement,
+        val result: JsonElement,
+    ) : ChatPart {
+        val type: String get() = "mcp_app"
+    }
+
     /** display_file / uploads / generated images (§7.3); terminal-file fields promoted to M2. */
     data class File(
         val fileId: String,

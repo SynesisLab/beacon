@@ -26,6 +26,9 @@ fun messageNodeJson(row: dev.beacon.core.data.local.MessageEntity): kotlinx.seri
         put("content", row.content.orEmpty())
         row.timestamp?.let { put("timestamp", it / 1000) } // epoch SECONDS on this wire (§17)
         put("done", row.done)
+        row.meta["embeds"]?.let { raw ->
+            runCatching { put("embeds", kotlinx.serialization.json.Json.parseToJsonElement(raw)) }
+        }
     }
 
 interface ChatStore {
@@ -42,6 +45,13 @@ interface ChatStore {
         done: Boolean,
         timestamp: Long,
     )
+    /** Merge render metadata without replacing content/output. The default
+     *  implementation keeps small JVM stores correct; Room overrides it. */
+    suspend fun updateAssistantMeta(chatId: String, messageId: String, meta: Map<String, String>) {
+        val row = messages(chatId).firstOrNull { it.messageId == messageId } ?: return
+        insertNode(row.copy(meta = row.meta + meta))
+    }
+
     suspend fun activePath(chatId: String): List<MessageEntity>
 
     /** The ROOM row's title (the server-set title rides chat:title events) —

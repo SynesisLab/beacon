@@ -5,10 +5,16 @@ import dev.beacon.core.api.InstanceSource
 import dev.beacon.core.api.OwuiApi
 import dev.beacon.core.api.dto.ChatPayload
 import dev.beacon.core.data.local.MessageEntity
+import dev.beacon.core.render.ChatPart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.MediaType.Companion.toMediaType
@@ -42,6 +48,7 @@ class ChatEngineTest {
      */
     private val pendingStreams = ArrayDeque<Pair<String, String>>() // content-type, body
     private val recordedBodies = ArrayDeque<String>()
+    private var completedResponseFactory: ((String) -> String)? = null
     private val dispatcher = object : mockwebserver3.Dispatcher() {
         override fun dispatch(request: mockwebserver3.RecordedRequest): MockResponse {
             if (request.url.encodedPath == "/api/chat/completions") {
@@ -53,10 +60,20 @@ class ChatEngineTest {
                     // (§9.1 flick rescue's dead-transfer case).
                     return MockResponse.Builder().code(200)
                         .addHeader("Content-Type", "text/event-stream; charset=utf-8")
-                        .onResponseBody(mockwebserver3.SocketEffect.Stall)
+                        // Stall before the response is written. onResponseBody
+                        // is not invoked for a body-less response, which made
+                        // this fixture complete instead of hang on some runs.
+                        .onResponseStart(mockwebserver3.SocketEffect.Stall)
                         .build()
                 }
                 return MockResponse.Builder().code(200).addHeader("Content-Type", next.first).body(next.second).build()
+            }
+            if (request.url.encodedPath == "/api/chat/completed") {
+                val body = completedResponseFactory?.invoke(request.body?.utf8().orEmpty()) ?: "{}"
+                return MockResponse.Builder().code(200)
+                    .addHeader("Content-Type", "application/json")
+                    .body(body)
+                    .build()
             }
             return MockResponse.Builder().code(200).addHeader("Content-Type", "application/json").body("{}").build()
         }
@@ -345,6 +362,113 @@ class ChatEngineTest {
         assertTrue(after.any { it.id == fork })
     }
 
+    @Test
+    fun emptyOutputArrayIsAuthoritativeWhenRepaintingRoom() = runBlocking {
+        val (engine, store) = newEngine()
+        val assistantId = "assistant-empty-output"
+        store.insertNode(
+            MessageEntity(
+                messageId = assistantId,
+                chatId = "chat-empty-output",
+                parentId = null,
+                role = MessageEntity.ROLE_ASSISTANT,
+                content = "legacy fallback must not render",
+                outputJson = "[]",
+                done = true,
+                timestamp = 1,
+            ),
+        )
+        store.setCurrentMessage("chat-empty-output", assistantId)
+
+        engine.load("chat-empty-output")
+
+        val rendered = engine.state.value.messages.single { it.id == assistantId }
+        assertTrue(rendered.parts.none { it is ChatPart.Markdown })
+    }
+
+    @Test
+    fun emptyEmbedEventClearsCardsAndRoomMetadata() = runBlocking {
+        enqueueStream(
+            """
+            data: {"type":"chat:list","data":{"chat_id":"chat-embeds"}}
+
+            data: {"type":"chat:message:embeds","data":{"embeds":["<div>old card</div>"]}}
+
+            data: {"type":"chat:message:embeds","data":{"embeds":[]}}
+
+            data: [DONE]
+            """.trimIndent() + "\n",
+        )
+        val (engine, store) = newEngine()
+        engine.load(null)
+        engine.send("hi", "m1")
+        val final = awaitIdle(engine)
+        val assistant = final.messages.last { it.role == "assistant" }
+        assertTrue(assistant.parts.none { it is ChatPart.HtmlCard || it is ChatPart.McpApp })
+
+        withTimeout(5_000) {
+            while (store.messages.none { it.messageId == assistant.id && it.meta["embeds"] == "[]" }) delay(10)
+        }
+        engine.paintFromStore("chat-embeds")
+        val persisted = engine.state.value.messages.last { it.id == assistant.id }
+        assertTrue(persisted.parts.none { it is ChatPart.HtmlCard || it is ChatPart.McpApp })
+        assertEquals("[]", store.messages.single { it.messageId == assistant.id }.meta["embeds"])
+    }
+
+    @Test
+    fun completedAdoptionKeepsEmbedsWhenResponseOmitsThem() = runBlocking {
+        verifyCompletedEmbedAdoption(includeEmptyEmbeds = false, expectedMeta = "[\"<div>streamed card</div>\"]")
+    }
+
+    @Test
+    fun completedAdoptionPersistsExplicitEmptyEmbeds() = runBlocking {
+        verifyCompletedEmbedAdoption(includeEmptyEmbeds = true, expectedMeta = "[]")
+    }
+
+    private suspend fun verifyCompletedEmbedAdoption(includeEmptyEmbeds: Boolean, expectedMeta: String) {
+        completedResponseFactory = completedMessageResponse(includeEmptyEmbeds)
+        enqueueStream(
+            """
+            data: {"type":"chat:list","data":{"chat_id":"chat-completed-embeds"}}
+
+            data: {"type":"chat:message:embeds","data":{"embeds":["<div>streamed card</div>"]}}
+
+            data: [DONE]
+            """.trimIndent() + "\n",
+        )
+        val (engine, store) = newEngine()
+        store.serverVersionValue = "0.9.0"
+        engine.load(null)
+        engine.send("hi", "m1")
+        val final = awaitIdle(engine)
+        val assistantId = final.messages.last { it.role == "assistant" }.id
+
+        withTimeout(5_000) {
+            while (store.messages.none { it.messageId == assistantId && it.content == "completed" }) delay(10)
+        }
+        assertEquals(expectedMeta, store.messages.single { it.messageId == assistantId }.meta["embeds"])
+    }
+
+    private fun completedMessageResponse(includeEmptyEmbeds: Boolean): (String) -> String = { requestBody ->
+        val request = json.parseToJsonElement(requestBody) as JsonObject
+        val assistantId = (request["id"] as JsonPrimitive).content
+        buildJsonObject {
+            put(
+                "messages",
+                JsonArray(
+                    listOf(
+                        buildJsonObject {
+                            put("id", assistantId)
+                            put("role", "assistant")
+                            put("content", "completed")
+                            if (includeEmptyEmbeds) put("embeds", JsonArray(emptyList()))
+                        },
+                    ),
+                ),
+            )
+        }.toString()
+    }
+
     private companion object {
         val FIRST_MESSAGE = """
             data: {"type":"chat:list","data":{"chat_id":"chat-77","folder_id":null}}
@@ -412,7 +536,8 @@ class InMemoryChatStore : ChatStore {
     val chats = LinkedHashMap<String, ChatPayload>()
 
     override suspend fun insertNode(message: MessageEntity) {
-        messages.add(message)
+        val existingIndex = messages.indexOfFirst { it.messageId == message.messageId }
+        if (existingIndex >= 0) messages[existingIndex] = message else messages.add(message)
         // Same fan-out contract as the Room store: parents learn their children.
         message.parentId?.takeIf { it != message.messageId }?.let { parentId ->
             messages.replaceAll {
@@ -489,7 +614,8 @@ class InMemoryChatStore : ChatStore {
     var fabricateNewChat: dev.beacon.core.api.dto.ChatPayload? = null
     override suspend fun createServerChat(title: String, modelId: String): dev.beacon.core.api.dto.ChatPayload? = fabricateNewChat
 
-    override suspend fun serverVersion(): String? = "0.12.5"
+    var serverVersionValue: String? = "0.12.5"
+    override suspend fun serverVersion(): String? = serverVersionValue
 
     override suspend fun saveServerTree(chatId: String, currentId: String, modelId: String?): Boolean = true
 

@@ -217,7 +217,7 @@ private fun BeaconNavHost(
                 hiddenRows = snapshot.hiddenNavRowsSet,
                 activeRow = when (currentEntry?.destination?.route) {
                     ROUTE_NOTES_TAB -> "notes"
-                    ROUTE_FILES_TAB, "terminal", "machine/desktop/{id}", "machine/browser/{id}" -> "files"
+                    ROUTE_FILES_TAB, "terminal", "machine/desktop/{id}", "machine/browser/{id}", "machine/shell/{id}" -> "files"
                     ROUTE_SETTINGS, "settings/headers" -> "settings"
                     ROUTE_CHAT_NEW, ROUTE_CHAT -> "chats"
                     "surface/workspace" -> "workspace"
@@ -524,6 +524,7 @@ private fun BeaconNavHost(
                                     "?server=${android.net.Uri.encode(serverId)}&path=${android.net.Uri.encode(path)}",
                             )
                         },
+                        onOpenShell = { serverId -> nav.navigate("machine/shell/${android.net.Uri.encode(serverId)}") },
                         onOpenDesktop = { serverId -> nav.navigate("machine/desktop/${android.net.Uri.encode(serverId)}") },
                         onOpenBrowser = { serverId -> nav.navigate("machine/browser/${android.net.Uri.encode(serverId)}") },
                         onPickUpload = { pickUpload.launch(arrayOf("*/*")) },
@@ -702,10 +703,27 @@ private fun BeaconNavHost(
                             vm.pendingDownload = bytes to name
                             save.launch(name)
                         },
+                        onOpenShell = { serverId ->
+                            nav.navigate("machine/shell/${android.net.Uri.encode(serverId)}")
+                        },
                     )
                 }
-                // B17 · machine streaming surfaces (desktop/browser) — reached
-                // from the Files surface's machine breadcrumb.
+                // B17 · machine streaming surfaces (shell/desktop/browser) —
+                // reached from the Files surface's machine breadcrumb.
+                composable(
+                    route = "machine/shell/{id}",
+                    arguments = listOf(navArgument("id") { type = NavType.StringType }),
+                ) { entry ->
+                    val vm: dev.beacon.feature.terminal.TerminalShellViewModel = hiltViewModel()
+                    dev.beacon.feature.terminal.TerminalShellScreen(
+                        vm = vm,
+                        machineId = android.net.Uri.decode(entry.arguments?.getString("id").orEmpty()),
+                        onBack = {
+                            vm.close()
+                            nav.popBackStack()
+                        },
+                    )
+                }
                 composable(
                     route = "machine/desktop/{id}",
                     arguments = listOf(navArgument("id") { type = NavType.StringType }),
@@ -1173,6 +1191,7 @@ private fun BeaconChatSurface(
     val vm: ChatViewModel = hiltViewModel()
     var pickerOpen by rememberSaveable { mutableStateOf(false) }
     var addToChatOpen by rememberSaveable { mutableStateOf(false) }
+    var webpageOpen by rememberSaveable { mutableStateOf(false) }
     /** B19 · the drive connector picker sheet (Google Drive / OneDrive). */
     var drivePickerOpen by remember { mutableStateOf<dev.beacon.feature.chat.DrivePickerKind?>(null) }
     /** C1 · the voice call overlay (hands-free realtime audio loop). */
@@ -1234,6 +1253,26 @@ private fun BeaconChatSurface(
             request = request,
             onApprove = vm::approveToolCall,
             onReject = vm::rejectToolCall,
+        )
+    }
+
+    // Live socket calls keep their original ack. Only the first queued request
+    // is shown; resolving it reveals the next one without losing any call.
+    val hostInteractions by vm.hostInteractions.collectAsStateWithLifecycle()
+    hostInteractions.firstOrNull()?.let { request ->
+        dev.beacon.feature.chat.HostInteractionDialog(
+            request = request,
+            onConfirm = { vm.confirmHostInteraction(request.id) },
+            onCancel = { vm.cancelHostInteraction(request.id) },
+            onInput = { value -> vm.submitHostInput(request.id, value) },
+            onElicitation = { action, content -> vm.respondToElicitation(request.id, action, content) },
+            onOpenLink = { url ->
+                runCatching {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)),
+                    )
+                }.isSuccess
+            },
         )
     }
 
@@ -1462,6 +1501,10 @@ private fun BeaconChatSurface(
                 onCamera = { cameraPicker.launch(null) },
                 onPhotos = { photoPicker.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                 onFiles = { docPicker.launch(arrayOf("*/*")) },
+                onWebpage = {
+                    addToChatOpen = false
+                    webpageOpen = true
+                },
                 onGoogleDrive = {
                     addToChatOpen = false
                     drivePickerOpen = dev.beacon.feature.chat.DrivePickerKind.GoogleDrive
@@ -1479,6 +1522,12 @@ private fun BeaconChatSurface(
                 onToggleTerminal = vm::toggleOpenTerminal,
                 onSelectTerminal = vm::selectTerminal,
                 onDismiss = { addToChatOpen = false },
+            )
+        }
+        if (webpageOpen) {
+            dev.beacon.feature.chat.WebpageAttachmentDialog(
+                onDismiss = { webpageOpen = false },
+                onSubmit = vm::attachWebpages,
             )
         }
         // B19 · drive connector picker (full-screen overlay, like the OAuth
@@ -1664,6 +1713,7 @@ private fun AddToChatSheet(
     onCamera: () -> Unit,
     onPhotos: () -> Unit,
     onFiles: () -> Unit,
+    onWebpage: () -> Unit,
     /** B19 · drive connector file sources (gated by the server config). */
     onGoogleDrive: () -> Unit = {},
     onOneDrive: () -> Unit = {},
@@ -1688,7 +1738,7 @@ private fun AddToChatSheet(
                 horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                listOf("Camera" to onCamera, "Photos" to onPhotos, "Files" to onFiles).forEach { (label, action) ->
+                listOf("Camera" to onCamera, "Photos" to onPhotos, "Files" to onFiles, "Webpage" to onWebpage).forEach { (label, action) ->
                     androidx.compose.material3.Surface(
                         onClick = action,
                         shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),

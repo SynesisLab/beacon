@@ -1,9 +1,15 @@
 package dev.beacon.core.api
 
+import dev.beacon.core.api.dto.ProcessUrlResponse
 import dev.beacon.core.network.await
+import dev.beacon.core.network.decodeJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -78,6 +84,25 @@ class FilesApi @Inject constructor(
                     ?.get("id")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
             }
         }
+    }
+
+    /**
+     * Fetch and optionally index a webpage or remote file. Open WebUI uses
+     * POST /api/v1/retrieval/process/url with `{url, collection_name}` and
+     * `process=true` (retrieval.py:2094-2165; src/lib/apis/retrieval/index.ts:
+     * 341-369). The response is typed so callers can preserve both raw text
+     * attachments and uploaded image/file attachments.
+     */
+    suspend fun processUrl(url: String): ProcessUrlResponse = withContext(Dispatchers.IO) {
+        val body = buildJsonObject {
+            put("url", url)
+            put("collection_name", JsonNull)
+        }.toString().toRequestBody("application/json".toMediaType())
+        val request = Request.Builder()
+            .url(joinUrl(requireInstance(), "/api/v1/retrieval/process/url?process=true"))
+            .post(body)
+            .build()
+        client.newCall(request).await().decodeJson<ProcessUrlResponse>(json)
     }
 
     private fun requireInstance(): String =

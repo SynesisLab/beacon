@@ -97,4 +97,33 @@ class BrowserAddressTest {
     @Test
     fun `unparseable input is rejected`() =
         assertNull(parse("https://exa mple.com"))
+
+    @Test
+    fun `focused or dirty address draft survives server updates`() {
+        assertEquals(
+            "https://draft.example",
+            addressBarSyncValue("https://draft.example", "https://server.example", focused = true, dirty = false),
+        )
+        assertEquals(
+            "https://draft.example",
+            addressBarSyncValue("https://draft.example", "https://server.example", focused = false, dirty = true),
+        )
+    }
+
+    @Test
+    fun `clean unfocused address resynchronizes after editing`() {
+        assertEquals(
+            "https://server.example/next",
+            addressBarSyncValue("https://old.example", "https://server.example/next", focused = false, dirty = false),
+        )
+        assertEquals(
+            "https://draft.example",
+            addressBarSyncValue("https://draft.example", "https://server.example/next", focused = true, dirty = true),
+        )
+        // Losing focus clears the dirty flag; the next server update can win.
+        assertEquals(
+            "https://server.example/next",
+            addressBarSyncValue("https://draft.example", "https://server.example/next", focused = false, dirty = false),
+        )
+    }
 }

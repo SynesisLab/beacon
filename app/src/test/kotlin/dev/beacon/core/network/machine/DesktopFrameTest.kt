@@ -146,6 +146,25 @@ class DesktopFrameTest {
     }
 
     @Test
+    fun h264FullFrame_configLengthBeyondPacket_invalidScreenUpdate() {
+        // A declared config that extends past the packet must not reach
+        // copyOfRange and throw. The packet has only two bytes after the
+        // configLength field, but declares six bytes of config.
+        val packet = be6(100, 100, 0, 0, 0, 0) +
+            byteArrayOf(0, 6, 1, 2)
+        assertEquals(DesktopFrame.Invalid("Invalid screen update"), DesktopFrames.parse(packet))
+    }
+
+    @Test
+    fun h264FullFrame_configLengthExactlyToPacketEnd_isValid() {
+        val packet = be6(100, 100, 0, 0, 0, 0) +
+            byteArrayOf(0, 2, 1, 2)
+        val frame = DesktopFrames.parse(packet) as DesktopFrame.H264Full
+        assertArrayEquals(byteArrayOf(1, 2), frame.config)
+        assertEquals(0, frame.data.size)
+    }
+
+    @Test
     fun bigEndianHeader_notLittleEndian() {
         // 1024 = 0x0400 → BE bytes 0x04 0x00. A LE reader would see 0x0004.
         val packet = rect(1024, 768, 0, 0, 1, 1, byteArrayOf(0xFF.toByte()))

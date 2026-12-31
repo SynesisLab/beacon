@@ -120,6 +120,56 @@ class ChatReconcilerTest {
     }
 
     @Test
+    fun serverEmbedsRetainJsonAndEmptyArrayPresence() {
+        val card = kotlinx.serialization.json.JsonArray(
+            listOf(kotlinx.serialization.json.JsonPrimitive("<div>cached card</div>")),
+        )
+        val withCard = ChatReconciler.reconcile(
+            local = emptyList(),
+            server = listOf(server("m1").copy(embeds = card)),
+            chatId = "chat",
+            serverCurrentId = "m1",
+            localCurrentId = "m1",
+        )
+        assertEquals(card.toString(), withCard.upserts.single().meta["embeds"])
+
+        val cleared = ChatReconciler.reconcile(
+            local = listOf(
+                local("m1").copy(
+                    meta = mapOf(
+                        "embeds" to card.toString(),
+                        "custom" to "keep",
+                    ),
+                ),
+            ),
+            server = listOf(server("m1").copy(embeds = kotlinx.serialization.json.JsonArray(emptyList()))),
+            chatId = "chat",
+            serverCurrentId = "m1",
+            localCurrentId = "m1",
+        )
+        assertEquals("[]", cleared.upserts.single().meta["embeds"])
+        assertEquals("keep", cleared.upserts.single().meta["custom"])
+    }
+
+    @Test
+    fun omittedServerEmbedsDoNotEraseCachedMetadata() {
+        val cached = local("m1").copy(
+            meta = mapOf(
+                "embeds" to "[\"<div>cached card</div>\"]",
+                "custom" to "keep",
+            ),
+        )
+        val result = ChatReconciler.reconcile(
+            local = listOf(cached),
+            server = listOf(server("m1")),
+            chatId = "chat",
+            serverCurrentId = "m1",
+            localCurrentId = "m1",
+        )
+        assertTrue(result.upserts.isEmpty())
+    }
+
+    @Test
     fun locallyMissingServerMessageUpserts() {
         val result = ChatReconciler.reconcile(
             local = emptyList(),

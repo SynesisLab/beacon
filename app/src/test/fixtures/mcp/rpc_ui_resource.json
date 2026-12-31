@@ -1,0 +1,24 @@
+{
+  "html": "<!doctype html><html><body><h1>MCP app</h1></body></html>",
+  "ui": {
+    "csp": {
+      "resourceDomains": ["https://cdn.example.com"]
+    },
+    "profile": "mcp-app"
+  },
+  "tool": {
+    "name": "weather",
+    "description": "Weather tool",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "city": {"type": "string"}
+      }
+    }
+  },
+  "csp": "default-src 'none'; script-src 'unsafe-inline' blob: https://cdn.example.com",
+  "additional_csp": "frame-src 'none'",
+  "future_field": {
+    "ignored": true
+  }
+}

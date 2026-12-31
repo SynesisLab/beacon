@@ -7,11 +7,13 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.serialization.json.Json
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.beacon.core.api.FilesApi
 import dev.beacon.core.api.OwuiApi
 import dev.beacon.core.api.dto.OwuiModel
 import dev.beacon.core.chat.ChatEngine
 import dev.beacon.core.chat.ChatEngineFactory
 import dev.beacon.core.chat.FileAttachment
+import dev.beacon.core.chat.WebpageUrls
 import dev.beacon.core.data.SessionStore
 import dev.beacon.core.data.UploadQueue
 import dev.beacon.core.data.modelNameFor
@@ -38,6 +40,7 @@ class ChatViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val factory: ChatEngineFactory,
     private val api: OwuiApi,
+    private val files: FilesApi,
     private val session: SessionStore,
     @ApplicationContext private val appContext: Context,
     private val uploads: UploadQueue,
@@ -47,8 +50,11 @@ class ChatViewModel @Inject constructor(
 
     data class Attachment(
         val name: String,
-        val mime: String,
-        val uri: android.net.Uri,
+        val mime: String = "",
+        /** Local document/photo source. Null for a webpage attachment. */
+        val uri: android.net.Uri? = null,
+        /** Absolute HTTP(S) source; processed by retrieval/process/url at send time. */
+        val webUrl: String? = null,
     )
 
     data class UiState(
@@ -346,6 +352,23 @@ class ChatViewModel @Inject constructor(
         attachments.value = attachments.value + Attachment(name, mime, uri)
     }
 
+    /**
+     * Add the valid, unique HTTP(S) URLs from the webpage dialog. The dialog
+     * stays open when this returns false so the composer can show the error.
+     */
+    fun attachWebpages(input: String): Boolean {
+        val urls = WebpageUrls.parse(input)
+        if (urls.isEmpty()) {
+            attachmentError.value = "Enter at least one valid HTTP or HTTPS URL."
+            return false
+        }
+        attachmentError.value = null
+        attachments.value = attachments.value + urls.map { url ->
+            Attachment(name = url, webUrl = url)
+        }
+        return true
+    }
+
     fun removeAttachment(entry: Attachment) {
         attachments.value = attachments.value - entry
     }
@@ -449,37 +472,64 @@ class ChatViewModel @Inject constructor(
     }
 
     fun send() {
-        val text = draft.value.trim()
+        val originalDraft = draft.value
+        val text = originalDraft.trim()
         if (text.isEmpty() || uploading.value) return
         val modelId = resolveModel() ?: return
         val pending = attachments.value.toList()
         if (pending.isEmpty()) {
-            draft.value = ""
-            engine.send(
-                text,
-                modelId,
-                features = currentFeatures(),
-                temporary = tempMode.value,
-                toolIds = toolSelection.value.toList(),
-                skillIds = skillSelection.value.toList(),
-                // Open Terminal attach: the picked server rides only while the toggle is on.
-                terminalId = selectedTerminalFlow.value.takeIf { toggles.value.openTerminal },
-            )
+            try {
+                val accepted = engine.send(
+                    text,
+                    modelId,
+                    features = currentFeatures(),
+                    temporary = tempMode.value,
+                    toolIds = toolSelection.value.toList(),
+                    skillIds = skillSelection.value.toList(),
+                    // Open Terminal attach: the picked server rides only while the toggle is on.
+                    terminalId = selectedTerminalFlow.value.takeIf { toggles.value.openTerminal },
+                )
+                // Clear only after the engine accepted the handoff. A throw or
+                // a busy-engine rejection leaves the original text for retry.
+                if (accepted) {
+                    draft.value = ""
+                } else {
+                    draft.value = originalDraft
+                    attachmentError.value = "Couldn't send the message — try again."
+                }
+            } catch (e: Exception) {
+                draft.value = originalDraft
+                attachmentError.value = e.message ?: "Couldn't send the message — try again."
+            }
             return
         }
 
-        // M3-d: attachments upload first (queue: retry + backoff), ids ride the request.
+        // Attachments resolve before the completion request. Local files use
+        // the upload queue; webpages use retrieval/process/url. Both produce
+        // the same FileAttachment wire model (Chat.svelte:2588-2652).
+        // Keep both the draft and chips until the send handoff succeeds.
         uploading.value = true
         attachmentError.value = null
-        draft.value = ""
         viewModelScope.launch {
             val uploaded = ArrayList<FileAttachment>(pending.size)
             try {
-                pending.forEach { entry ->
-                    val resolvedMime = entry.mime.ifBlank {
-                        appContext.contentResolver.getType(entry.uri) ?: "application/octet-stream"
+                for (entry in pending) {
+                    val webUrl = entry.webUrl
+                    if (webUrl != null) {
+                        val response = files.processUrl(webUrl)
+                        uploaded.add(FileAttachment.fromProcessUrl(webUrl, response))
+                        continue
                     }
-                    val bytes = appContext.contentResolver.openInputStream(entry.uri)?.use { it.readBytes() }
+
+                    val uri = entry.uri
+                    if (uri == null) {
+                        attachmentError.value = "Couldn't read ${entry.name} — try re-attaching."
+                        return@launch
+                    }
+                    val resolvedMime = entry.mime.ifBlank {
+                        appContext.contentResolver.getType(uri) ?: "application/octet-stream"
+                    }
+                    val bytes = appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                     if (bytes == null) {
                         attachmentError.value = "Couldn't read ${entry.name} — try re-attaching."
                         return@launch
@@ -491,10 +541,26 @@ class ChatViewModel @Inject constructor(
                     }
                     uploaded.add(FileAttachment(id = id, name = entry.name))
                 }
-                attachments.value = emptyList()
-                engine.send(text, modelId, uploaded, toolIds = toolSelection.value.toList(), skillIds = skillSelection.value.toList())
+                val accepted = engine.send(
+                    text,
+                    modelId,
+                    uploaded,
+                    features = currentFeatures(),
+                    temporary = tempMode.value,
+                    toolIds = toolSelection.value.toList(),
+                    skillIds = skillSelection.value.toList(),
+                    terminalId = selectedTerminalFlow.value.takeIf { toggles.value.openTerminal },
+                )
+                if (accepted) {
+                    draft.value = ""
+                    attachments.value = emptyList()
+                } else {
+                    draft.value = originalDraft
+                    attachmentError.value = "Couldn't send the message — try again."
+                }
             } catch (e: Exception) {
-                attachmentError.value = e.message ?: "Upload failed"
+                draft.value = originalDraft
+                attachmentError.value = e.message ?: "Attachment failed"
             } finally {
                 uploading.value = false
             }
@@ -518,6 +584,25 @@ class ChatViewModel @Inject constructor(
     fun approveToolCall() = engine.approveToolCall()
 
     fun rejectToolCall() = engine.rejectToolCall()
+
+    /** Live socket confirmation, input, and MCP elicitation queue. */
+    val hostInteractions: kotlinx.coroutines.flow.StateFlow<List<dev.beacon.core.chat.HostInteractionRequest>> =
+        engine.hostInteractions
+
+    fun confirmHostInteraction(id: String) = engine.resolveHostInteraction(
+        id,
+        kotlinx.serialization.json.JsonPrimitive(true),
+    )
+
+    fun cancelHostInteraction(id: String) = engine.cancelHostInteraction(id)
+
+    fun submitHostInput(id: String, value: String) = engine.submitHostInput(id, value)
+
+    fun respondToElicitation(
+        id: String,
+        action: String,
+        content: kotlinx.serialization.json.JsonObject? = null,
+    ) = engine.respondToElicitation(id, action, content)
 
     /** M4: the interceptor's dead-credential flag → the re-auth banner. */
     val authExpired: kotlinx.coroutines.flow.StateFlow<Boolean> = session.authExpired

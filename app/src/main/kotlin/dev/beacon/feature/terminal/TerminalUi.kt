@@ -30,6 +30,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +49,7 @@ fun TerminalScreen(
     vm: TerminalViewModel,
     onBack: () -> Unit,
     onSaveDownload: (ByteArray, String) -> Unit,
+    onOpenShell: ((String) -> Unit)? = null,
     /** Hosted-in-tab header (v2 Files tab = the TabHeader chrome); null = the default back bar. */
     header: (@Composable () -> Unit)? = null,
 ) {
@@ -66,7 +68,11 @@ fun TerminalScreen(
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
-            PathCard(ui.cwd) { ui.serverId?.let { vm.goUp(it) } }
+            val shellAction: (() -> Unit)? = if (onOpenShell == null || ui.terminalSupported != true) null else ({
+                val id = ui.serverId
+                if (id != null) onOpenShell(id)
+            })
+            PathCard(ui.cwd, shellAction) { ui.serverId?.let { vm.goUp(it) } }
             when {
                 ui.busy -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 ui.error != null -> Text(ui.error.orEmpty(), color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
@@ -85,7 +91,7 @@ fun TerminalScreen(
 }
 
 @Composable
-private fun PathCard(cwd: String, onUp: () -> Unit) {
+private fun PathCard(cwd: String, onShell: (() -> Unit)?, onUp: () -> Unit) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(18.dp),
@@ -96,6 +102,11 @@ private fun PathCard(cwd: String, onUp: () -> Unit) {
             Column {
                 Text("Current path", style = MaterialTheme.typography.titleMedium)
                 Text(cwd, style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
+            }
+            onShell?.let { action ->
+                IconButton(onClick = action) {
+                    Icon(Icons.Filled.Terminal, "Open shell")
+                }
             }
         }
     }

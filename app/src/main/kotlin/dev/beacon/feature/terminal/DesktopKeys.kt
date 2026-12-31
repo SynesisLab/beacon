@@ -40,9 +40,9 @@ object DesktopKeys {
             DesktopKey("Digit" + ('0' + (androidKeyCode - KeyEvent.KEYCODE_0)), 0)
 
         // ── Whitespace / editing ──
-        KeyEvent.KEYCODE_ENTER -> DesktopKey("Enter", 0xff0d) // XK_Return
+        KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> DesktopKey("Enter", 0xff0d) // XK_Return
         KeyEvent.KEYCODE_ESCAPE -> DesktopKey("Escape", 0xff1b) // XK_Escape
-        KeyEvent.KEYCODE_BACK -> DesktopKey("Backspace", 0xff08) // XK_BackSpace
+        KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_BACK -> DesktopKey("Backspace", 0xff08) // XK_BackSpace
         KeyEvent.KEYCODE_FORWARD_DEL -> DesktopKey("Delete", 0xffff) // XK_Delete
         KeyEvent.KEYCODE_TAB -> DesktopKey("Tab", 0xff09) // XK_Tab
         KeyEvent.KEYCODE_SPACE -> DesktopKey("Space", 0x20) // XK_space

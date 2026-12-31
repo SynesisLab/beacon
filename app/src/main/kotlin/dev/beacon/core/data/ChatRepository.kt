@@ -91,6 +91,20 @@ class ChatRepository @Inject constructor(
         Unit
     }
 
+    override suspend fun updateAssistantMeta(
+        chatId: String,
+        messageId: String,
+        meta: Map<String, String>,
+    ): Unit = withContext(Dispatchers.IO) {
+        db.messages().byId(messageId)?.let { existing ->
+            db.messages().upsert(listOf(existing.copy(meta = existing.meta + meta)))
+        }
+        db.chats().byId(chatId)?.let { chat ->
+            db.chats().upsert(listOf(chat.copy(updatedAt = System.currentTimeMillis())))
+        }
+        Unit
+    }
+
     override suspend fun activePath(chatId: String): List<MessageEntity> = withContext(Dispatchers.IO) {
         activePathFrom(db.messages().byChat(chatId), db.chats().byId(chatId)?.currentMessageId)
     }
@@ -272,10 +286,15 @@ class ChatRepository @Inject constructor(
         val existingRows = db.messages().byChat(payload.id).associateBy { it.messageId }
         db.messages().upsert(nodes.map { incoming ->
             val entity = incoming.toEntity(payload.id)
-            if (entity.parentId == null) {
-                existingRows[entity.messageId]?.parentId?.let { known -> entity.copy(parentId = known) }
-                    ?: entity
-            } else entity
+            val local = existingRows[entity.messageId]
+            val parentId = if (entity.parentId == null) local?.parentId ?: entity.parentId else entity.parentId
+            // Room rows are replaced on upsert. Keep metadata that the payload
+            // does not carry (notably streamed embeds), while an incoming
+            // embeds array — including [] — wins and clears stale cards.
+            entity.copy(
+                parentId = parentId,
+                meta = local?.meta.orEmpty() + entity.meta,
+            )
         })
         db.chats().setCurrentMessageId(payload.id, history?.currentId ?: existing?.currentMessageId)
     }
@@ -355,6 +374,8 @@ private fun StoredMessage.toEntity(chatId: String): MessageEntity = MessageEntit
         // so repaints render the media parts (renderOf parses it).
         (files as? kotlinx.serialization.json.JsonArray)?.takeIf { it.isNotEmpty() }
             ?.let { put("files", it.toString()) }
+        // Presence matters: [] is an explicit clear, not an absent field.
+        (embeds as? kotlinx.serialization.json.JsonArray)?.let { put("embeds", it.toString()) }
         // B1 internal rows (subagents.py:534): carry the delegation-report
         // meta so ChatEngine can render the structured rows.
         putAll(internalMeta)

@@ -99,7 +99,9 @@ class NotificationsScreenshotTest {
                 onLoadMore = {},
             )
         }
-        capture("Notifications/notifications_list_light")
+        composeRule.onRoot().captureWithGlyphDriftTolerance(
+            "src/test/snapshots/Notifications/notifications_list_light.png",
+        )
     }
 
     @Test

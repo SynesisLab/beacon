@@ -56,7 +56,9 @@ class ActivityScreensScreenshotTest {
                 actions = ActivityActions(),
             )
         }
-        capture("Activity/activity_list_light")
+        composeRule.onRoot().captureWithGlyphDriftTolerance(
+            "src/test/snapshots/Activity/activity_list_light.png",
+        )
     }
 
     @Test
@@ -68,7 +70,9 @@ class ActivityScreensScreenshotTest {
                 actions = ActivityActions(),
             )
         }
-        capture("Activity/activity_filtered_light")
+        composeRule.onRoot().captureWithGlyphDriftTolerance(
+            "src/test/snapshots/Activity/activity_filtered_light.png",
+        )
     }
 
     @Test

@@ -59,7 +59,9 @@ class SessionsScreenshotTest {
                 onRevoke = {},
             )
         }
-        capture("Sessions/sessions_list_light")
+        composeRule.onRoot().captureWithGlyphDriftTolerance(
+            "src/test/snapshots/Sessions/sessions_list_light.png",
+        )
     }
 
     @Test

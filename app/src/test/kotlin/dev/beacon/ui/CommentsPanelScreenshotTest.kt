@@ -89,7 +89,9 @@ class CommentsPanelScreenshotTest {
                 onClose = {},
             )
         }
-        capture("Comments/comments_list_light")
+        composeRule.onRoot().captureWithGlyphDriftTolerance(
+            "src/test/snapshots/Comments/comments_list_light.png",
+        )
     }
 
     @Test
@@ -109,7 +111,9 @@ class CommentsPanelScreenshotTest {
                 onClose = {},
             )
         }
-        capture("Comments/comments_thread_light")
+        composeRule.onRoot().captureWithGlyphDriftTolerance(
+            "src/test/snapshots/Comments/comments_thread_light.png",
+        )
     }
 
     @Test

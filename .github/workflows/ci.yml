@@ -31,10 +31,10 @@ jobs:
           restore-keys: gradle-${{ runner.os }}-
 
       - name: assembleDebug
-        run: ./gradlew :app:assembleDebug --console=plain
+        run: bash ./gradlew :app:assembleDebug --console=plain
 
       - name: unit tests
-        run: ./gradlew :app:testDebugUnitTest --console=plain
+        run: bash ./gradlew :app:testDebugUnitTest --console=plain
 
       - name: test report
         if: always()
@@ -43,7 +43,7 @@ jobs:
           report_paths: app/build/test-results/testDebugUnitTest/TEST-*.xml
 
       - name: roborazzi verify (screenshots must still match)
-        run: ./gradlew :app:verifyRoborazziDebug --console=plain
+        run: bash ./gradlew :app:verifyRoborazziDebug --console=plain
 
       - name: upload test reports
         if: always()
